@@ -174,7 +174,14 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   choice** clears them. Disabling while on PTS falls back to `live`;
   `pts/AddOns` and `pts/SavedVariables` are managed like `live`/`liveeu`, and
   backup/restore follow the configured AddOns folder.
-- **TTC updater** (`ttcmanager`, sidebar section 6, shortcut `7`): clean-room
+- **TTC updater** (`ttcmanager`, sidebar section 6, shortcut `7`) — **work in
+  progress / not ready, needs work**: the only native part is the price-table
+  download, not verified end to end; the endpoint rate-limited us (HTTP 429)
+  and must be re-verified after 2026-12-20. Uploads are out of scope (TTC web
+  upload posts to `/api/PC/Trade/PostAutoRecordedEntry` etc., gated by Google
+  reCAPTCHA — never bypass; `Client.exe` remains the sanctioned uploader). The
+  addon works in-game (SavedVariables written, price table read); the stale
+  price table is the pain point. Clean-room
   from public TTC formats only (never ports `Linux_Tamriel_Trade_Center.sh`,
   which stays unmodified and working). Downloads NA/EU price tables, extracts
   only `PriceTable*.lua` (strict allowlist), atomically replaces them under
@@ -266,6 +273,12 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 - **Hover tooltip for descriptions** (the details pane already exists).
 - **TTC `Retry-After` header**: not honored yet because `HttpClient` does not
   expose response headers; failed downloads use the exponential backoff above.
+- **TTC uploads**: out of scope for now — TTC's web upload is gated by Google
+  reCAPTCHA (never bypass it); `Client.exe` remains the sanctioned uploader.
+  Deferred options: keep the official TTC client under Wine, open TTC's
+  WebClient page in the browser for a manual upload, or embed a web view (Qt
+  WebEngine). Also re-check the price-table download endpoint after
+  2026-12-20 (it returned HTTP 429 on 2026-12-19).
 - **Non-pacman packaging** (after the Arch recipe is stable; Arch/pacman is
   the only supported format today): `.deb` and `.rpm` (e.g. CMake CPack or
   nfpm), Flatpak — recommended for Bazzite and other immutable systems such as

@@ -114,6 +114,21 @@ directly (also rebindable as *Go to TTC*). `--version` prints `mmoam 0.1.0` and
 
 ### TTC
 
+**Status: work in progress (not ready).** The only native part is the
+price-table download; it still needs verification because the TTC endpoint
+rate-limited us (HTTP 429) and must be re-checked after 2026-12-20 (~24 h from
+2026-12-19 19:18 UTC). The native updater is not verified end to end. The
+addon itself works in-game — the SavedVariables are written and the price table
+is read by the addon; the stale price table is the pain point.
+
+**Uploads are deliberately out of scope for now.** TTC's web upload posts to
+public web-client endpoints (e.g. `/api/PC/Trade/PostAutoRecordedEntry`) but is
+gated by Google reCAPTCHA, so a headless native uploader cannot obtain a token
+legitimately and we will not bypass it. `Client.exe` remains the sanctioned
+uploader. Deferred options: keep the official TTC client under Wine, open TTC's
+WebClient page in the browser for a manual upload, or embed a web view (Qt
+WebEngine).
+
 The sidebar's **TTC** section (index 6, shortcut `7`) keeps Tamriel Trade
 Centre price tables fresh. Controls sit at the top: **Mode** (Off / While MMO
 Addon Manager is open / Persistent), update interval in seconds (default 21600
