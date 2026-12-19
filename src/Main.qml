@@ -95,15 +95,6 @@ ApplicationWindow {
                 firstRun.close()
         }
     }
-    Connections {
-        target: installer
-        function onConfirmationPendingChanged() {
-            if (installer.confirmationPending)
-                dependencyDialog.open()
-            else if (dependencyDialog.opened)
-                dependencyDialog.close()
-        }
-    }
     // The backend asks once when PTS is enabled and again after a copy; the
     // answers live in the dialogs below.
     Connections {
@@ -778,6 +769,7 @@ ApplicationWindow {
         modal: true
         focus: true
         closePolicy: Popup.NoAutoClose
+        visible: installer.confirmationPending
         title: qsTr("Install dependencies?")
         Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius

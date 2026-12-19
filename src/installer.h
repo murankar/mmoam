@@ -35,6 +35,7 @@ class Installer : public QObject {
     Q_PROPERTY(bool confirmationPending READ confirmationPending NOTIFY confirmationPendingChanged)
     Q_PROPERTY(QVariantList pendingDependencies READ pendingDependencies NOTIFY pendingDependenciesChanged)
     Q_PROPERTY(QString warning READ warning NOTIFY warningChanged)
+    Q_PROPERTY(QVariantList lastRunResults READ lastRunResults NOTIFY lastRunResultsChanged)
 
 public:
     explicit Installer(AddonIndex *index, const QString &cacheDir = {}, QObject *parent = nullptr);
@@ -52,6 +53,7 @@ public:
     bool confirmationPending() const { return m_confirmationPending; }
     QVariantList pendingDependencies() const { return m_pendingDependencies; }
     QString warning() const { return m_warning; }
+    QVariantList lastRunResults() const { return m_lastRunResults; }
 
     void setAddonDir(const QString &dir);
     void setBackupDir(const QString &dir);
@@ -82,6 +84,7 @@ signals:
     void confirmationPendingChanged();
     void pendingDependenciesChanged();
     void warningChanged();
+    void lastRunResultsChanged();
 
 private:
     struct Job {
@@ -144,4 +147,5 @@ private:
     bool m_confirmationPending = false;
     int m_dependencyRounds = 0;
     QString m_warning;
+    QVariantList m_lastRunResults;
 };

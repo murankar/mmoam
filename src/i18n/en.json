@@ -310,5 +310,10 @@
   "x%1": "x%1",
   "Look up on ESO-Hub": "Look up on ESO-Hub",
   "Guild": "Guild",
-  "NPC": "NPC"
+  "NPC": "NPC",
+  "Last run": "Last run",
+  "done": "done",
+  "failed": "failed",
+  "skipped": "skipped",
+  "cancelled": "cancelled"
 }

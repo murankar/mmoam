@@ -730,6 +730,50 @@ void Installer::showDependencyPreview() {
 }
 
 void Installer::complete(bool success) {
+    QVariantList results;
+    for (const QVariant &entry : m_items) {
+        const QVariantMap item = entry.toMap();
+        QVariantMap result;
+        result.insert("name", item.value("name").toString());
+        result.insert("state", item.value("state").toString());
+        result.insert("error", item.value("error").toString());
+        result.insert("update", item.value("update").toBool());
+        results << result;
+    }
+    m_lastRunResults = results;
+    emit lastRunResultsChanged();
+
+    // Diagnostics live beside the TTC log. A log failure must never fail the
+    // run itself, so every step ignores errors.
+    const QString stateFromEnv = qEnvironmentVariable("MMOAM_STATE_DIR");
+    const QString defaultState = stateFromEnv.isEmpty()
+                                     ? QDir::homePath() + QStringLiteral("/.local/state/mmoam") : stateFromEnv;
+    const QString stateDir = QDir::cleanPath(defaultState);
+    if (QDir().mkpath(stateDir)) {
+        QFile log(stateDir + QStringLiteral("/installer.log"));
+        if (log.open(QIODevice::WriteOnly | QIODevice::Append)) {
+            QStringList lines;
+            lines << QStringLiteral("[%1] [RESULT] %2")
+                         .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")),
+                              success ? QStringLiteral("success") : QStringLiteral("failure"));
+            for (const QVariant &entry : m_items) {
+                const QVariantMap item = entry.toMap();
+                QString error = item.value("error").toString();
+                error.replace(QLatin1Char('\n'), QLatin1Char(' '));
+                if (error.isEmpty())
+                    error = QStringLiteral("-");
+                lines << QStringLiteral("[ITEM] %1 %2 state=%3 update=%4 error=%5")
+                             .arg(item.value("uid").toString())
+                             .arg(item.value("name").toString())
+                             .arg(item.value("state").toString())
+                             .arg(item.value("update").toBool() ? QStringLiteral("1") : QStringLiteral("0"))
+                             .arg(error);
+            }
+            log.write((lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8());
+            log.close();
+        }
+    }
+
     m_running = false;
     m_jobLock.reset();
     emit runningChanged();

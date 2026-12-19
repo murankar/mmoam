@@ -5968,6 +5968,319 @@ end
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void updateAllWithMissingDependencyAsksAndApplies() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(addon));
+        QVERIFY(QDir().mkpath(cache));
+        writeIndexArray(cache, dependencyCatalog());
+        // Base is installed at an older manifest version than the catalog and
+        // depends on LibB, which is not installed.
+        QVERIFY(writeAddonManifest(addon, "Base", "Base", "0.9", "## DependsOn: LibB\n"));
+        const QByteArray baseZip = zipWithManifest("Base", "## Title: Base\n## Version: 1.0\n## DependsOn: LibB\n");
+        const QByteArray libZip = zipWithManifest("LibB", "## Title: LibB\n## Version: 1.0\n");
+        QVERIFY(!baseZip.isEmpty());
+        QVERIFY(!libZip.isEmpty());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QList<QPair<QString, QString>> zips{{"1", "Base"}, {"6", "LibB"}};
+        for (const auto &entry : zips) {
+            const QByteArray &zip = entry.first == "1" ? baseZip : libZip;
+            const QString url = server.baseUrl() + "/downloads/" + entry.first + ".zip";
+            server.routes.insert("/downloads/" + entry.first + ".zip", zip);
+            writeDetails(cache, entry.first, QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex(), url,
+                         {entry.second});
+        }
+
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.update({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(installer.confirmationPending(), 5000);
+        QVERIFY(installer.running());
+        QVERIFY(!installer.pendingDependencies().isEmpty());
+        QCOMPARE(depRow(installer.pendingDependencies(), "LibB").value("state").toString(), QString("missing"));
+        QCOMPARE(finished.count(), 0);
+
+        QVERIFY(QMetaObject::invokeMethod(&installer, "confirmWithDependencies"));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(finished.first().at(0).toBool());
+        QVERIFY(QFileInfo::exists(addon + "/Base/marker.txt"));
+        QVERIFY(QFileInfo::exists(addon + "/LibB/marker.txt"));
+        QCOMPARE(content(addon + "/Base/marker.txt"), QByteArray("new"));
+        QCOMPARE(content(addon + "/LibB/marker.txt"), QByteArray("new"));
+        const Manifest baseManifest = manifest::parse(addon + "/Base/Base.txt", "Base");
+        QVERIFY(baseManifest.valid);
+        QCOMPARE(baseManifest.version, QString("1.0"));
+
+        const QStringList stamps = QDir(backups + "/addons").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QCOMPARE(stamps.size(), 1);
+        const QString stamp = backups + "/addons/" + stamps.first();
+        QVERIFY(QFileInfo::exists(stamp + "/Base/Base.txt"));
+        QCOMPARE(content(stamp + "/Base/Base.txt").contains("Version: 0.9"), true);
+        QVERIFY(!installer.running());
+        QVERIFY(!installer.confirmationPending());
+    }
+
+    void cancelDependencyConfirmationLeavesNothingApplied() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(addon));
+        QVERIFY(QDir().mkpath(cache));
+        writeIndexArray(cache, dependencyCatalog());
+        QVERIFY(writeAddonManifest(addon, "Base", "Base", "0.9", "## DependsOn: LibB\n"));
+        const QByteArray baseZip = zipWithManifest("Base", "## Title: Base\n## Version: 1.0\n## DependsOn: LibB\n");
+        const QByteArray libZip = zipWithManifest("LibB", "## Title: LibB\n## Version: 1.0\n");
+        QVERIFY(!baseZip.isEmpty());
+        QVERIFY(!libZip.isEmpty());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QList<QPair<QString, QString>> zips{{"1", "Base"}, {"6", "LibB"}};
+        for (const auto &entry : zips) {
+            const QByteArray &zip = entry.first == "1" ? baseZip : libZip;
+            const QString url = server.baseUrl() + "/downloads/" + entry.first + ".zip";
+            server.routes.insert("/downloads/" + entry.first + ".zip", zip);
+            writeDetails(cache, entry.first, QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex(), url,
+                         {entry.second});
+        }
+
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.update({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(installer.confirmationPending(), 5000);
+        QVERIFY(installer.running());
+        QVERIFY(QMetaObject::invokeMethod(&installer, "cancelConfirmation"));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(!finished.first().at(0).toBool());
+        QVERIFY(!installer.running());
+        QVERIFY(!installer.confirmationPending());
+
+        QCOMPARE(folderNames(addon), (QStringList{"Base"}));
+        QVERIFY(!QFileInfo::exists(addon + "/LibB"));
+        const Manifest baseManifest = manifest::parse(addon + "/Base/Base.txt", "Base");
+        QVERIFY(baseManifest.valid);
+        QCOMPARE(baseManifest.version, QString("0.9"));
+        QVERIFY(!QFileInfo::exists(addon + "/Base/marker.txt"));
+        QVERIFY(!QDir(backups + "/addons").exists());
+    }
+
+    void failedApplySurfacesLastRunResultsAndLog() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        const QString stateDir = dir.filePath("state");
+        QVERIFY(QDir().mkpath(addon));
+        QVERIFY(QDir().mkpath(cache));
+        writeFixture(cache);
+        QVERIFY(writeAddonManifest(addon, "LibAddonMenu-2.0", "LibAddonMenu", "1.0"));
+        const QByteArray zip = makeZip({{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt",
+                                         "## Title: LibAddonMenu\n## Version: 2.0\n"},
+                                        {"LibAddonMenu-2.0/new.txt", "new"}});
+        QVERIFY(!zip.isEmpty());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString url = server.baseUrl() + "/downloads/1.zip";
+        server.routes.insert("/downloads/1.zip", zip);
+        writeDetails(cache, "1", QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex(), url,
+                     {"LibAddonMenu-2.0"});
+
+        // A regular file where the backup directory should be makes the apply
+        // phase fail reliably, even when permissions would allow writes.
+        const QString blockedBackups = dir.filePath("blocked-backups");
+        QVERIFY(write(blockedBackups, "not a directory"));
+
+        struct EnvGuard {
+            QByteArray old = qgetenv("MMOAM_STATE_DIR");
+            ~EnvGuard() {
+                if (old.isEmpty())
+                    qunsetenv("MMOAM_STATE_DIR");
+                else
+                    qputenv("MMOAM_STATE_DIR", old);
+            }
+        } guard;
+        qputenv("MMOAM_STATE_DIR", stateDir.toUtf8());
+
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(blockedBackups);
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.update({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(!finished.first().at(0).toBool());
+        QVERIFY(!installer.running());
+
+        const QVariantList results = installer.lastRunResults();
+        QCOMPARE(results.size(), 1);
+        const QVariantMap result = results.first().toMap();
+        QCOMPARE(result.value("name").toString(), QString("LibAddonMenu"));
+        QCOMPARE(result.value("state").toString(), QString("failed"));
+        QVERIFY(!result.value("error").toString().isEmpty());
+        QCOMPARE(result.value("update").toBool(), true);
+
+        const QString logPath = stateDir + "/installer.log";
+        QVERIFY(QFileInfo::exists(logPath));
+        const QByteArray log = content(logPath);
+        QVERIFY(log.contains("[RESULT] failure"));
+        QVERIFY(log.contains("[ITEM] 1 LibAddonMenu state=failed update=1 error="));
+        QVERIFY(!log.contains("error=-\n"));
+    }
+
+    void successfulRunWritesResultLog() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        const QString backups = dir.filePath("backups");
+        const QString stateDir = dir.filePath("state");
+        QVERIFY(QDir().mkpath(addon));
+        QVERIFY(QDir().mkpath(cache));
+        writeFixture(cache);
+        QVERIFY(writeAddonManifest(addon, "LibAddonMenu-2.0", "LibAddonMenu", "1.0"));
+        const QByteArray zip = makeZip({{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt",
+                                         "## Title: LibAddonMenu\n## Version: 2.0\n"},
+                                        {"LibAddonMenu-2.0/new.txt", "new"}});
+        QVERIFY(!zip.isEmpty());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString url = server.baseUrl() + "/downloads/1.zip";
+        server.routes.insert("/downloads/1.zip", zip);
+        writeDetails(cache, "1", QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex(), url,
+                     {"LibAddonMenu-2.0"});
+
+        struct EnvGuard {
+            QByteArray old = qgetenv("MMOAM_STATE_DIR");
+            ~EnvGuard() {
+                if (old.isEmpty())
+                    qunsetenv("MMOAM_STATE_DIR");
+                else
+                    qputenv("MMOAM_STATE_DIR", old);
+            }
+        } guard;
+        qputenv("MMOAM_STATE_DIR", stateDir.toUtf8());
+
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.update({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(finished.first().at(0).toBool());
+        QVERIFY(QFileInfo::exists(addon + "/LibAddonMenu-2.0/new.txt"));
+
+        const QVariantList results = installer.lastRunResults();
+        QCOMPARE(results.size(), 1);
+        const QVariantMap result = results.first().toMap();
+        QCOMPARE(result.value("name").toString(), QString("LibAddonMenu"));
+        QCOMPARE(result.value("state").toString(), QString("done"));
+        QVERIFY(result.value("error").toString().isEmpty());
+        QCOMPARE(result.value("update").toBool(), true);
+
+        const QString logPath = stateDir + "/installer.log";
+        QVERIFY(QFileInfo::exists(logPath));
+        const QByteArray log = content(logPath);
+        QVERIFY(log.contains("[RESULT] success"));
+        QVERIFY(log.contains("[ITEM] 1 LibAddonMenu state=done update=1 error=-"));
+    }
+
+    void qmlDependencyDialogFollowsConfirmationPending() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(addon));
+        writeIndexArray(cache, dependencyCatalog());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        writeDepDownloads(server, cache);
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, server.baseUrl());
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        installed.setBackupDir(backups);
+        installed.setAddonDir(addon);
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto *browse = item(window->contentItem(), "browseView");
+        QVERIFY(browse);
+        QVERIFY(QMetaObject::invokeMethod(browse, "releaseFocus"));
+        QTest::keyClick(window, '2');
+        QCOMPARE(window->property("section").toInt(), 1);
+
+        auto *lastRun = item(window->contentItem(), "installedLastRun");
+        QVERIFY(lastRun);
+        QVERIFY(!lastRun->property("visible").toBool());
+        QVERIFY(installer.lastRunResults().isEmpty());
+
+        auto *dialog = window->findChild<QObject *>("dependencyDialog");
+        QVERIFY(dialog);
+        QVERIFY(!dialog->property("opened").toBool());
+        QVERIFY(!dialog->property("visible").toBool());
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(installer.confirmationPending(), 5000);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(dialog->property("visible").toBool());
+        QCOMPARE(finished.count(), 0);
+
+        QVERIFY(QMetaObject::invokeMethod(&installer, "cancelConfirmation"));
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(!finished.first().at(0).toBool());
+        QVERIFY(!installer.confirmationPending());
+        QVERIFY(!installer.running());
+        QVERIFY(!installer.lastRunResults().isEmpty());
+        QTRY_VERIFY(lastRun->property("visible").toBool());
+        QVERIFY(lastRun->isVisible());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
 };
 
 

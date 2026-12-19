@@ -310,5 +310,10 @@
   "x%1": "x%1",
   "Look up on ESO-Hub": "Slå op på ESO-Hub",
   "Guild": "Laug",
-  "NPC": "NPC"
+  "NPC": "NPC",
+  "Last run": "Sidste kørsel",
+  "done": "færdig",
+  "failed": "mislykkedes",
+  "skipped": "sprunget over",
+  "cancelled": "annulleret"
 }

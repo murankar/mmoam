@@ -12,6 +12,7 @@ Item {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     property alias searchActive: searchField.activeFocus
     property bool updatesOnly: false
+    property bool lastRunExpanded: true
     readonly property bool dialogOpen: confirmRemove.opened || blockRemove.opened || orphanCleanup.opened
     // Reading addons makes the binding follow the model's change signal.
     readonly property var rows: {
@@ -73,6 +74,14 @@ Item {
     }
 
     function focusList() { list.forceActiveFocus() }
+
+    function stateLabel(state) {
+        if (state === "done") return qsTr("done")
+        if (state === "failed") return qsTr("failed")
+        if (state === "skipped") return qsTr("skipped")
+        if (state === "cancelled") return qsTr("cancelled")
+        return state
+    }
 
     property var pendingCheck: ({})
     property string pendingKey: ""
@@ -285,6 +294,93 @@ Item {
             text: installer.error
             wrapMode: Text.Wrap
             color: theme.colors.red || theme.foreground
+        }
+
+        // Diagnostics for the last install/update run; collapsed by default
+        // would hide failures, so open until the user folds it away.
+        ColumnLayout {
+            objectName: "installedLastRun"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            visible: installer.lastRunResults.length > 0
+            spacing: 4
+
+            Button {
+                id: lastRunToggle
+                objectName: "installedLastRunToggle"
+                text: qsTr("Last run") + (installed.lastRunExpanded ? " ▾" : " ▸")
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: installed.lastRunExpanded = !installed.lastRunExpanded
+                contentItem: Label {
+                    text: lastRunToggle.text
+                    font.bold: true
+                    color: theme.accent
+                    horizontalAlignment: Text.AlignLeft
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+
+            Flickable {
+                id: lastRunScroll
+                visible: installed.lastRunExpanded
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredHeight: Math.min(150, lastRunColumn.implicitHeight)
+                contentWidth: width
+                contentHeight: lastRunColumn.implicitHeight
+                clip: true
+
+                ColumnLayout {
+                    id: lastRunColumn
+                    width: lastRunScroll.width
+                    spacing: 3
+
+                    Repeater {
+                        model: installer.lastRunResults
+                        delegate: ColumnLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            spacing: 1
+                            clip: true
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                spacing: 8
+                                clip: true
+                                Label {
+                                    objectName: "installedLastRunName"
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: modelData.name || ""
+                                    elide: Text.ElideRight
+                                    color: theme.foreground
+                                }
+                                Label {
+                                    objectName: "installedLastRunState"
+                                    text: installed.stateLabel(modelData.state)
+                                    color: modelData.state === "failed"
+                                           ? (theme.colors.red || theme.foreground)
+                                           : (theme.colors.muted || theme.foreground)
+                                    font.pixelSize: 12
+                                }
+                            }
+                            Label {
+                                objectName: "installedLastRunError"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                visible: (modelData.error || "") !== ""
+                                text: modelData.error || ""
+                                elide: Text.ElideRight
+                                color: theme.colors.red || theme.foreground
+                                font.pixelSize: 12
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         RowLayout {
