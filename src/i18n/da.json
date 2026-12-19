@@ -220,5 +220,17 @@
   "Removed unneeded libraries: %1. Their folders were backed up.": "Fjernede ikke-nødvendige biblioteker: %1. Deres mapper blev sikkerhedskopieret.",
   "Kept these libraries: %1. They remain installed.": "Beholdt disse biblioteker: %1. De forbliver installeret.",
   "Already installed, so nothing was downloaded: %1.": "Allerede installeret, så intet blev downloadet: %1.",
-  "These add-ons are already installed: %1.": "Disse add-ons er allerede installeret: %1."
+  "These add-ons are already installed: %1.": "Disse add-ons er allerede installeret: %1.",
+  "Install": "Installér",
+  "Version": "Version",
+  "Updated": "Opdateret",
+  "Downloads": "Downloads",
+  "Category": "Kategori",
+  "No image available": "Intet billede tilgængeligt",
+  "Loading details…": "Indlæser oplysninger…",
+  "Show changelog": "Vis ændringslog",
+  "Hide changelog": "Skjul ændringslog",
+  "View on ESOUI": "Se på ESOUI",
+  "Show add-on details": "Vis add-on-oplysninger",
+  "That link is not an ESOUI page.": "Det link er ikke en ESOUI-side."
 }

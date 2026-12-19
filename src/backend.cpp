@@ -253,6 +253,17 @@ void Backend::openWebsite() {
     QDesktopServices::openUrl(QUrl("https://uritechlab.com"));
 }
 
+void Backend::openUrl(const QString &value) {
+    const QUrl url(value);
+    const QString host = url.host().toLower();
+    if (!url.isValid() || url.scheme() != QStringLiteral("https")
+        || (host != QStringLiteral("www.esoui.com") && host != QStringLiteral("esoui.com"))) {
+        setStatusMessage(tr("That link is not an ESOUI page."));
+        return;
+    }
+    QDesktopServices::openUrl(url);
+}
+
 QString Backend::savedVariablesDir() const {
     if (m_addonDir.isEmpty())
         return QString();

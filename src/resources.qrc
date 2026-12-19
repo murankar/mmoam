@@ -2,6 +2,7 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="BrowseView.qml">BrowseView.qml</file>
+        <file alias="AddonDetailsPane.qml">AddonDetailsPane.qml</file>
         <file alias="InstalledView.qml">InstalledView.qml</file>
         <file alias="BackupsView.qml">BackupsView.qml</file>
         <file alias="HelpView.qml">HelpView.qml</file>

@@ -51,6 +51,29 @@ Item {
 
     function showConfirmDialog() { confirmRemoval(currentKey()) }
 
+    function openDetails(key) {
+        if (key === "")
+            return
+        for (let i = 0; i < rows.length; ++i)
+            if (rows[i].key === key) {
+                addonDetails.openInstalled(rows[i], rows[i].description || "")
+                return
+            }
+    }
+
+    function openCurrentDetails() {
+        const key = currentKey()
+        if (key !== "")
+            installed.openDetails(key)
+    }
+
+    function closeDetails() {
+        addonDetails.close()
+        list.forceActiveFocus()
+    }
+
+    function focusList() { list.forceActiveFocus() }
+
     property var pendingCheck: ({})
     property string pendingKey: ""
     property string removalRequest: ""
@@ -255,163 +278,199 @@ Item {
             color: theme.colors.red || theme.foreground
         }
 
-        ListView {
-            id: list
-            objectName: "installedList"
+        RowLayout {
             Layout.fillWidth: true
-            Layout.fillHeight: installed.rows.length > 0
-            clip: true
-            model: installed.rows
-            spacing: 8
-            currentIndex: -1
-            delegate: Item {
-                id: row
-                required property var modelData
-                required property int index
-                width: ListView.view.width
-                height: 112
+            Layout.fillHeight: true
+            spacing: 12
 
-                MouseArea {
-                    anchors.fill: parent
-                    preventStealing: true
-                    onClicked: list.currentIndex = row.index
+            ListView {
+                id: list
+                objectName: "installedList"
+                Layout.preferredWidth: 360
+                Layout.minimumWidth: 170
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: installed.rows
+                spacing: 8
+                currentIndex: -1
+                Keys.onReturnPressed: installed.openDetails(installed.currentKey())
+                Keys.onUpPressed: {
+                    list.decrementCurrentIndex()
+                    if (addonDetails.open)
+                        installed.openDetails(installed.currentKey())
                 }
-                Rectangle {
-                    objectName: "rowDivider"
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 1
-                    color: theme.colors.selection || theme.background
-                    opacity: 0.7
-                    visible: row.index < installed.rows.length - 1
+                Keys.onDownPressed: {
+                    list.incrementCurrentIndex()
+                    if (addonDetails.open)
+                        installed.openDetails(installed.currentKey())
                 }
-                Rectangle {
-                    anchors.fill: parent
-                    color: ListView.isCurrentItem ? theme.colors.selection || theme.background : "transparent"
-                    radius: Math.min(4, theme.radius)
-                }
+                delegate: Item {
+                    id: row
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    height: 112
 
-                ColumnLayout {
-                    anchors.left: parent.left
-                    anchors.leftMargin: 10
-                    anchors.right: versionLabel.left
-                    anchors.rightMargin: 12
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 3
-                    Label {
-                        Layout.fillWidth: true
-                        text: row.modelData.title
-                        font.bold: true
-                        elide: Text.ElideRight
-                        color: theme.foreground
+                    MouseArea {
+                        objectName: "installedRowArea"
+                        anchors.fill: parent
+                        preventStealing: true
+                        onClicked: {
+                            list.currentIndex = row.index
+                            list.forceActiveFocus()
+                            installed.openDetails(row.modelData.key)
+                        }
                     }
-                    Label {
-                        Layout.fillWidth: true
-                        text: row.modelData.author + "  ·  " + row.modelData.folder
-                              + (row.modelData.folders.length > 1 ? "  ·  +" + (row.modelData.folders.length - 1) : "")
-                        elide: Text.ElideMiddle
-                        color: theme.colors.light_foreground || theme.foreground
-                        font.pixelSize: 12
+                    Rectangle {
+                        objectName: "rowDivider"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: theme.colors.selection || theme.background
+                        opacity: 0.7
+                        visible: row.index < installed.rows.length - 1
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
+                    Rectangle {
+                        anchors.fill: parent
+                        color: ListView.isCurrentItem ? theme.colors.selection || theme.background : "transparent"
+                        radius: Math.min(4, theme.radius)
+                    }
+
+                    ColumnLayout {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.right: versionLabel.left
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 3
                         Label {
-                            visible: row.modelData.isLibrary
-                            text: qsTr("Library")
-                            color: theme.accent
-                            font.pixelSize: 12
-                        }
-                        Label {
-                            visible: row.modelData.unknown
-                            text: qsTr("Unknown")
-                            color: theme.colors.muted || theme.foreground
-                            font.pixelSize: 12
-                        }
-                        Label {
-                            visible: row.modelData.invalid
-                            text: qsTr("Invalid manifest")
-                            color: theme.colors.red || theme.foreground
-                            font.pixelSize: 12
-                        }
-                        Label {
-                            objectName: "missingDependencyBadge"
                             Layout.fillWidth: true
-                            visible: row.modelData.missingDependencies.length > 0
-                            text: qsTr("Missing dependency: %1").arg(row.modelData.missingDependencies[0])
-                            elide: Text.ElideRight
-                            color: theme.colors.red || theme.foreground
-                            font.pixelSize: 12
+                            text: row.modelData.title
                             font.bold: true
+                            elide: Text.ElideRight
+                            color: theme.foreground
                         }
-                        Button {
-                            id: installDependenciesButton
-                            objectName: "installDependenciesButton"
-                            visible: row.modelData.missingDependencies.length > 0
-                            enabled: !installer.running
-                            text: qsTr("Install dependencies")
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
-                            onClicked: installedModel.installDependencies(row.modelData.key)
-                            contentItem: Label {
-                                text: installDependenciesButton.text
-                                font: installDependenciesButton.font
+                        Label {
+                            Layout.fillWidth: true
+                            text: row.modelData.author + "  ·  " + row.modelData.folder
+                                  + (row.modelData.folders.length > 1 ? "  ·  +" + (row.modelData.folders.length - 1) : "")
+                            elide: Text.ElideMiddle
+                            color: theme.colors.light_foreground || theme.foreground
+                            font.pixelSize: 12
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Label {
+                                visible: row.modelData.isLibrary
+                                text: qsTr("Library")
                                 color: theme.accent
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
+                                font.pixelSize: 12
+                            }
+                            Label {
+                                visible: row.modelData.unknown
+                                text: qsTr("Unknown")
+                                color: theme.colors.muted || theme.foreground
+                                font.pixelSize: 12
+                            }
+                            Label {
+                                visible: row.modelData.invalid
+                                text: qsTr("Invalid manifest")
+                                color: theme.colors.red || theme.foreground
+                                font.pixelSize: 12
+                            }
+                            Label {
+                                objectName: "missingDependencyBadge"
+                                Layout.fillWidth: true
+                                visible: row.modelData.missingDependencies.length > 0
+                                text: qsTr("Missing dependency: %1").arg(row.modelData.missingDependencies[0])
+                                elide: Text.ElideRight
+                                color: theme.colors.red || theme.foreground
+                                font.pixelSize: 12
+                                font.bold: true
+                            }
+                            Button {
+                                id: installDependenciesButton
+                                objectName: "installDependenciesButton"
+                                visible: row.modelData.missingDependencies.length > 0
+                                enabled: !installer.running
+                                text: qsTr("Install dependencies")
+                                focusPolicy: Qt.NoFocus
+                                Material.roundedScale: theme.radius
+                                onClicked: installedModel.installDependencies(row.modelData.key)
+                                contentItem: Label {
+                                    text: installDependenciesButton.text
+                                    font: installDependenciesButton.font
+                                    color: theme.accent
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
                             }
                         }
                     }
-                }
 
-                Label {
-                    id: versionLabel
-                    objectName: "versionLabel"
-                    anchors.right: updateButton.left
-                    anchors.rightMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    horizontalAlignment: Text.AlignRight
-                    text: row.modelData.updateAvailable
-                          ? row.modelData.installedVersion + " → " + row.modelData.availableVersion
-                          : (row.modelData.installedVersion !== ""
-                             ? "v" + row.modelData.installedVersion : qsTr("Unknown version"))
-                    color: row.modelData.updateAvailable ? theme.accent : theme.colors.light_foreground || theme.foreground
-                    font.bold: row.modelData.updateAvailable
-                    elide: Text.ElideRight
-                }
-                Button {
-                    id: updateButton
-                    objectName: "updateButton"
-                    anchors.right: removeButton.left
-                    anchors.rightMargin: 6
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: row.modelData.updateAvailable
-                    enabled: !installer.running
-                    text: qsTr("Update")
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
-                    onClicked: installedModel.update(row.modelData.key)
-                    contentItem: Label {
-                        text: updateButton.text
-                        font: updateButton.font
-                        color: theme.accent
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
+                    Label {
+                        id: versionLabel
+                        objectName: "versionLabel"
+                        anchors.right: updateButton.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        horizontalAlignment: Text.AlignRight
+                        text: row.modelData.updateAvailable
+                              ? row.modelData.installedVersion + " → " + row.modelData.availableVersion
+                              : (row.modelData.installedVersion !== ""
+                                 ? "v" + row.modelData.installedVersion : qsTr("Unknown version"))
+                        color: row.modelData.updateAvailable ? theme.accent : theme.colors.light_foreground || theme.foreground
+                        font.bold: row.modelData.updateAvailable
+                        elide: Text.ElideRight
+                    }
+                    Button {
+                        id: updateButton
+                        objectName: "updateButton"
+                        anchors.right: removeButton.left
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: row.modelData.updateAvailable
+                        enabled: !installer.running
+                        text: qsTr("Update")
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        onClicked: installedModel.update(row.modelData.key)
+                        contentItem: Label {
+                            text: updateButton.text
+                            font: updateButton.font
+                            color: theme.accent
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    Button {
+                        id: removeButton
+                        objectName: "removeButton"
+                        anchors.right: parent.right
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        enabled: !installer.running
+                        text: qsTr("Remove")
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        onClicked: installed.confirmRemoval(row.modelData.key)
                     }
                 }
-                Button {
-                    id: removeButton
-                    objectName: "removeButton"
-                    anchors.right: parent.right
-                    anchors.rightMargin: 10
-                    anchors.verticalCenter: parent.verticalCenter
-                    enabled: !installer.running
-                    text: qsTr("Remove")
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
-                    onClicked: installed.confirmRemoval(row.modelData.key)
-                }
+            }
+
+            AddonDetailsPane {
+                id: installedDetailsPane
+                objectName: "installedDetailsPane"
+                Layout.preferredWidth: 300
+                Layout.minimumWidth: 190
+                Layout.maximumWidth: 420
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                mode: 1
+                onRemoveRequested: installed.confirmRemoval(addonDetails.detailKey)
             }
         }
 

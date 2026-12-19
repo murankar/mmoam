@@ -44,6 +44,8 @@ public:
     Q_INVOKABLE void browseAddonDir();
     Q_INVOKABLE void browseBackupDir();
     Q_INVOKABLE void openWebsite();
+    // Opens an ESOUI detail page; other URLs are refused and reported.
+    Q_INVOKABLE void openUrl(const QString &url);
     // User-facing server names: live is Live NA, liveeu is Live EU.
     Q_INVOKABLE QString serverLabel(const QString &dir) const;
     // The Help view copies read-only paths to the clipboard through the backend.

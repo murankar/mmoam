@@ -220,5 +220,17 @@
   "Removed unneeded libraries: %1. Their folders were backed up.": "Removed unneeded libraries: %1. Their folders were backed up.",
   "Kept these libraries: %1. They remain installed.": "Kept these libraries: %1. They remain installed.",
   "Already installed, so nothing was downloaded: %1.": "Already installed, so nothing was downloaded: %1.",
-  "These add-ons are already installed: %1.": "These add-ons are already installed: %1."
+  "These add-ons are already installed: %1.": "These add-ons are already installed: %1.",
+  "Install": "Install",
+  "Version": "Version",
+  "Updated": "Updated",
+  "Downloads": "Downloads",
+  "Category": "Category",
+  "No image available": "No image available",
+  "Loading details…": "Loading details…",
+  "Show changelog": "Show changelog",
+  "Hide changelog": "Hide changelog",
+  "View on ESOUI": "View on ESOUI",
+  "Show add-on details": "Show add-on details",
+  "That link is not an ESOUI page.": "That link is not an ESOUI page."
 }

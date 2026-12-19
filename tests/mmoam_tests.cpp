@@ -27,6 +27,8 @@
 #include <archive.h>
 #include <archive_entry.h>
 
+#include "addondetails.h"
+#include "bbcode.h"
 #include "addonindex.h"
 #include "backend.h"
 #include "backupmanager.h"
@@ -63,6 +65,17 @@ QQuickItem *item(QQuickItem *from, const QString &name) {
         if (child->objectName() == name)
             return child;
         if (auto *found = item(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+// Two panes exist at once (one per view); assertions must use the visible one.
+QQuickItem *visibleItem(QQuickItem *from, const QString &name) {
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name && child->isVisible())
+            return child;
+        if (auto *found = visibleItem(child, name))
             return found;
     }
     return nullptr;
@@ -270,6 +283,37 @@ QJsonObject detailObject(const QString &uid, const QString &md5, const QString &
         array << dir;
     object.insert("UIDir", array);
     return object;
+}
+
+QJsonObject richDetail(const QString &uid, const QJsonArray &images, const QJsonArray &thumbs) {
+    QJsonObject object = detailObject(uid, "0123456789abcdef", "https://example.invalid/" + uid + ".zip",
+                                      {"AddonFolder"});
+    object.insert("UIName", "LibAddonMenu");
+    object.insert("UIAuthorName", "sirinsidiator");
+    object.insert("UIVersion", "2.0");
+    object.insert("UIDate", QDateTime::currentMSecsSinceEpoch());
+    object.insert("UIDownloadTotal", QStringLiteral("1000"));
+    object.insert("UIFileInfoURL", QStringLiteral("https://www.esoui.com/info") + uid);
+    object.insert("UIDescription", "[HEADER]About[/HEADER]\r\nA [B]better[/B] add-on with "
+                                  "[URL=https://www.esoui.com]docs[/URL].\r\n[LIST][*]One[*]Two[/LIST]");
+    object.insert("UIChangeLog", "[LIST][*]5.2: [COLOR=gold]Updated[/COLOR][*]5.1: Fixes[/LIST]");
+    object.insert("UIIMGs", images);
+    object.insert("UIIMG_Thumbs", thumbs);
+    return object;
+}
+
+QVariantMap detailRow(const QString &uid) {
+    QVariantMap row;
+    row.insert("uid", uid);
+    row.insert("key", "uid:" + uid);
+    row.insert("name", "LibAddonMenu");
+    row.insert("author", "sirinsidiator");
+    row.insert("version", "2.0");
+    row.insert("date", QDateTime::currentMSecsSinceEpoch());
+    row.insert("downloads", "1000");
+    row.insert("category", "Libraries");
+    row.insert("infoUrl", "https://www.esoui.com/info" + uid);
+    return row;
 }
 
 void writeDetails(const QString &cache, const QString &uid, const QString &md5, const QString &url,
@@ -1319,6 +1363,7 @@ private slots:
         FakePicker picker;
         backend.setFilePicker(&picker);
         AddonIndex index(cache, server.baseUrl());
+        AddonDetails details(&index, &translator);
         Installer installer(&index, dir.filePath("installer"));
         installer.setAddonDir(addon);
         installer.setBackupDir(backups);
@@ -1339,6 +1384,7 @@ private slots:
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -1437,6 +1483,7 @@ private slots:
         FakePicker picker;
         backend.setFilePicker(&picker);
         AddonIndex index(cache, server.baseUrl());
+        AddonDetails details(&index, &translator);
         Installer installer(&index, dir.filePath("installer"));
         installer.setAddonDir(addon);
         InstalledModel installed(&index, &installer);
@@ -1454,6 +1501,7 @@ private slots:
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -1748,6 +1796,7 @@ private slots:
         FakePicker picker;
         backend.setFilePicker(&picker);
         AddonIndex index(cache, server.baseUrl());
+        AddonDetails details(&index, &translator);
         Installer installer(&index, dir.filePath("installer"));
         installer.setAddonDir(addon);
         installer.setBackupDir(backups);
@@ -1767,6 +1816,7 @@ private slots:
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -2150,6 +2200,7 @@ private slots:
         FakePicker picker;
         backend.setFilePicker(&picker);
         AddonIndex index(cache);
+        AddonDetails details(&index, &translator);
         Installer installer(&index, dir.filePath("installer"));
         installer.setAddonDir(addon);
         InstalledModel installed(&index, &installer);
@@ -2169,6 +2220,7 @@ private slots:
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -2238,7 +2290,7 @@ private slots:
     void keyBindingsDefaultsOverridePersistConflictAndReset() {
         QTemporaryDir dir;
         KeyBindings keys(dir.path());
-        QCOMPARE(keys.bindings().size(), 22);
+        QCOMPARE(keys.bindings().size(), 23);
         QCOMPARE(keys.sequenceFor("quit"), QString("Q"));
         QCOMPARE(keys.sequenceFor("shortcuts"), QString("?"));
         QCOMPARE(keys.sequenceFor("focusContent"), QString("Ctrl+Right"));
@@ -2343,6 +2395,7 @@ private slots:
         KeyBindings keys(dir.filePath("config"));
         QVERIFY(keys.setBinding("quit", "Ctrl+Q").value("ok").toBool());
         AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
         Installer installer(&index, dir.filePath("installer"));
         InstalledModel installed(&index, &installer);
         BackupManager backupMgr(&index);
@@ -2358,6 +2411,7 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("keyBindings", &keys);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -2421,6 +2475,7 @@ private slots:
         backend.setFilePicker(&picker);
         KeyBindings keys(dir.filePath("config"));
         AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
         Installer installer(&index, dir.filePath("installer"));
         InstalledModel installed(&index, &installer);
         BackupManager backupMgr(&index);
@@ -2436,6 +2491,7 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("keyBindings", &keys);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -2501,6 +2557,7 @@ private slots:
         backend.setFilePicker(&picker);
         KeyBindings keys(dir.filePath("config"));
         AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
         Installer installer(&index, dir.filePath("installer"));
         InstalledModel installed(&index, &installer);
         BackupManager backupMgr(&index);
@@ -2516,6 +2573,7 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("keyBindings", &keys);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -2578,6 +2636,7 @@ private slots:
         backend.setFilePicker(&picker);
         KeyBindings keys(dir.filePath("config"));
         AddonIndex index(cache);
+        AddonDetails details(&index, &translator);
         Installer installer(&index, dir.filePath("installer"));
         installer.setAddonDir(addon);
         installer.setBackupDir(backups);
@@ -2596,6 +2655,7 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("keyBindings", &keys);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -2661,6 +2721,7 @@ private slots:
         QVERIFY(writeAddonManifest(addon, "LibFoo", "LibFoo", "1.0", "## IsLibrary: true\n"));
         QVERIFY(writeAddonManifest(addon, "Consumer", "Consumer", "1.0", "## DependsOn: LibFoo >=1.0\n"));
         AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index);
         Installer installer(&index, dir.filePath("installer"));
         installer.setAddonDir(addon);
         installer.setBackupDir(backups);
@@ -2697,6 +2758,7 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("keyBindings", &keys);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -2784,6 +2846,7 @@ private slots:
         backend.setFilePicker(&picker);
         KeyBindings keys(dir.filePath("config"));
         AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
         Installer installer(&index, dir.filePath("installer"));
         InstalledModel installed(&index, &installer);
         BackupManager backupMgr(&index);
@@ -2799,6 +2862,7 @@ private slots:
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("keyBindings", &keys);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -2830,6 +2894,7 @@ private slots:
         FakePicker picker;
         backend.setFilePicker(&picker);
         AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
         Installer installer(&index, dir.filePath("installer"));
         InstalledModel installed(&index, &installer);
         BackupManager backupMgr(&index);
@@ -2845,6 +2910,7 @@ private slots:
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
@@ -2901,7 +2967,328 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+    void bbcodeConvertsFormattingAndKeepsPlainText() {
+        QCOMPARE(bbcode::toPlainText("[B]Bold[/B] and [I]italic[/I], [U]under[/U], [S]strike[/S]."),
+                 QString("Bold and italic, under, strike."));
+        QCOMPARE(bbcode::toPlainText("[COLOR=red][SIZE=12][FONT=Arial]Styled[/FONT][/SIZE][/COLOR]"),
+                 QString("Styled"));
+        QCOMPARE(bbcode::toPlainText("a\r\n\r\n\r\nb  "), QString("a\n\nb"));
+        QCOMPARE(bbcode::toPlainText("plain text"), QString("plain text"));
+        // Genuine brackets are text, not BBCode tags.
+        QCOMPARE(bbcode::toPlainText("[1] slot and [2026] edition"), QString("[1] slot and [2026] edition"));
+        // Nothing that looks like a tag survives, even unclosed or unknown.
+        const QString converted = bbcode::toPlainText("[B]oops[/B [FOO]unknown[/FOO] [IMG]https://x/y.png[/IMG]");
+        QVERIFY(!converted.contains('['));
+        QCOMPARE(converted, QString("oopsunknown"));
+    }
+
+    void bbcodeConvertsLinksListsAndBlocks() {
+        QCOMPARE(bbcode::toPlainText("[URL=https://www.esoui.com]ESOUI[/URL]"),
+                 QString("ESOUI (https://www.esoui.com)"));
+        QCOMPARE(bbcode::toPlainText("[URL=https://www.esoui.com]https://www.esoui.com[/URL]"),
+                 QString("https://www.esoui.com"));
+        QCOMPARE(bbcode::toPlainText("[LIST][*]One[*]Two[/LIST]"), QString("• One\n• Two"));
+        QCOMPARE(bbcode::toPlainText("[LIST][*]One[LIST][*]Nested[/LIST][*]Two[/LIST]"),
+                 QString("• One\n  • Nested\n• Two"));
+        QCOMPARE(bbcode::toPlainText("Before\n[QUOTE]Quoted[/QUOTE]After"), QString("Before\n  Quoted\nAfter"));
+        QCOMPARE(bbcode::toPlainText("Before\n[CODE]x = 1\ny = 2[/CODE]"), QString("Before\n  x = 1\n  y = 2"));
+        QCOMPARE(bbcode::toPlainText("Before\n[INDENT]inner[/INDENT]"), QString("Before\n  inner"));
+        QCOMPARE(bbcode::toPlainText("[CENTER]Centered[/CENTER][HEADER]Head[/HEADER]"), QString("Centered\nHead"));
+        QVERIFY(!bbcode::toPlainText("A[IMG]https://x/y.png[/IMG]B").contains("https://x/y.png"));
+    }
+
+    void detailsFetchCachesAndExposesFields() {
+        QTemporaryDir cache;
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QJsonArray images{QStringLiteral("https://cdn-eso.mmoui.com/full.png")};
+        const QJsonArray thumbs{QStringLiteral("https://cdn-eso.mmoui.com/thumb.png")};
+        server.routes.insert("/filedetails/1.json", QJsonDocument(richDetail("1", images, thumbs)).toJson());
+        server.routes.insert("/filedetails/2.json", QJsonDocument(richDetail("2", QJsonArray(), thumbs)).toJson());
+        AddonIndex index(cache.path(), server.baseUrl());
+        Translator translator(cache.filePath("language"));
+        AddonDetails details(&index, &translator);
+
+        QSignalSpy changed(&details, &AddonDetails::detailChanged);
+        details.openCatalog("1", detailRow("1"));
+        QVERIFY(details.isOpen());
+        QVERIFY(details.detailLoading());
+        QTRY_VERIFY_WITH_TIMEOUT(!details.detailLoading(), 5000);
+        QVERIFY(changed.count() > 0);
+        QCOMPARE(details.detailError(), QString());
+        QCOMPARE(details.detailName(), QString("LibAddonMenu"));
+        QCOMPARE(details.detailAuthor(), QString("sirinsidiator"));
+        QCOMPARE(details.detailVersion(), QString("2.0"));
+        QVERIFY(!details.detailDate().isEmpty());
+        QCOMPARE(details.detailDownloads(), QString("1000"));
+        QCOMPARE(details.detailCategory(), QString("Libraries"));
+        QVERIFY(details.detailDescription().contains(QStringLiteral("better")));
+        QVERIFY(!details.detailDescription().contains('['));
+        QVERIFY(details.detailChangelog().contains(QStringLiteral("Updated")));
+        QCOMPARE(details.detailImageUrl(), images.first().toString());
+        QCOMPARE(details.detailInfoUrl(), QString("https://www.esoui.com/info1"));
+        // The URL's display text is kept, with the destination appended.
+        QVERIFY(details.detailDescription().contains(QStringLiteral("https://www.esoui.com")));
+
+        // A second open hits the disk cache, so it works with no server at all.
+        AddonIndex offline(cache.path(), "http://127.0.0.1:1");
+        AddonDetails cached(&offline, &translator);
+        cached.openCatalog("1", detailRow("1"));
+        QVERIFY(!cached.detailLoading());
+        QCOMPARE(cached.detailImageUrl(), images.first().toString());
+        QCOMPARE(server.hits.filter("/filedetails/1.json").size(), 1);
+
+        // No full image means the thumbnail is used.
+        details.openCatalog("2", detailRow("2"));
+        QTRY_VERIFY_WITH_TIMEOUT(!details.detailLoading(), 5000);
+        QCOMPARE(details.detailImageUrl(), thumbs.first().toString());
+
+        // A failed fetch keeps the row's metadata and reports the error.
+        details.openCatalog("3", detailRow("3"));
+        QTRY_VERIFY_WITH_TIMEOUT(!details.detailLoading(), 5000);
+        QVERIFY(!details.detailError().isEmpty());
+        QVERIFY(!details.detailLoading());
+        details.close();
+        QVERIFY(!details.isOpen());
+    }
+
+    void installedDetailsUsesManifestAndCatalog() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        QVERIFY(QDir().mkpath(cache));
+        const QJsonArray images{QStringLiteral("https://cdn-eso.mmoui.com/full.png")};
+        QVERIFY(QDir().mkpath(cache + "/details"));
+        write(cache + "/details/1.json",
+              QJsonDocument(envelope(QDateTime::currentMSecsSinceEpoch(),
+                                     QJsonArray{richDetail("1", images, QJsonArray())})).toJson());
+        QVERIFY(writeAddonManifest(addon, "LibAddonMenu-2.0", "LibAddonMenu", "1.0",
+                                   "## Description: Local [B]info[/B]\n"));
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        AddonDetails details(&index);
+        QVariantMap row;
+        row.insert("uid", "1");
+        row.insert("key", "uid:1");
+        row.insert("title", "LibAddonMenu");
+        row.insert("author", "sirinsidiator");
+        row.insert("installedVersion", "1.0");
+        row.insert("description", "Local [B]info[/B]");
+
+        details.openInstalled(row, row.value("description").toString());
+        QVERIFY(!details.detailLoading());
+        QVERIFY(details.detailInstalled());
+        QCOMPARE(details.detailVersion(), QString("1.0"));
+        QVERIFY(details.detailDescription().contains(QStringLiteral("better")));
+        QVERIFY(details.detailChangelog().contains(QStringLiteral("Updated")));
+        QCOMPARE(details.detailImageUrl(), images.first().toString());
+
+        // An unmatched folder has only its manifest description, no image.
+        QVariantMap local;
+        local.insert("uid", "");
+        local.insert("key", "folder:unknown");
+        local.insert("title", "Unknown");
+        local.insert("author", "tester");
+        local.insert("installedVersion", "1.0");
+        details.openInstalled(local, "Only [I]local[/I] notes");
+        QVERIFY(!details.detailLoading());
+        QCOMPARE(details.detailDescription(), QString("Only local notes"));
+        QCOMPARE(details.detailChangelog(), QString());
+        QCOMPARE(details.detailImageUrl(), QString());
+        QVERIFY(details.localOnly());
+    }
+
+    void detailsPaneOpensFromBrowseAndRespondsToKeyboard() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        const QString backups = dir.filePath("backups");
+        writeFixture(cache);
+        const QString imagePath = dir.filePath("preview.svg");
+        QVERIFY(write(imagePath, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"160\" height=\"120\">"
+                                 "<rect width=\"160\" height=\"120\" fill=\"#3366aa\"/></svg>"));
+        const QJsonArray images{QUrl::fromLocalFile(imagePath).toString()};
+        QVERIFY(QDir().mkpath(cache + "/details"));
+        write(cache + "/details/1.json",
+              QJsonDocument(envelope(QDateTime::currentMSecsSinceEpoch(),
+                                     QJsonArray{richDetail("1", images, QJsonArray())})).toJson());
+        QVERIFY(writeAddonManifest(addon, "SkyUI", "SkyUI", "1.0"));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        index.setInstalledFolders({"SkyUI"});
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        KeyBindings keys(dir.filePath("config"));
+        AddonDetails details(&index, &translator);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto *browse = item(window->contentItem(), "browseView");
+        QVERIFY(browse);
+        QVERIFY(QMetaObject::invokeMethod(browse, "releaseFocus"));
+
+        auto *pane = item(window->contentItem(), "browseDetailsPane");
+        QVERIFY(pane);
+        QVERIFY(!pane->property("visible").toBool());
+        auto *rowArea = item(window->contentItem(), "addonRowArea");
+        QVERIFY(rowArea);
+        const QPointF centre = rowArea->mapToScene(QPointF(rowArea->width() / 2, rowArea->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, centre.toPoint());
+        QVERIFY(pane->property("visible").toBool());
+        auto *title = item(pane, "detailTitle");
+        QVERIFY(title);
+        QCOMPARE(title->property("text").toString(), QString("LibAddonMenu"));
+        auto *description = item(pane, "detailDescription");
+        QVERIFY(description);
+        QVERIFY(description->property("text").toString().contains(QStringLiteral("better")));
+        auto *image = item(pane, "detailImage");
+        QVERIFY(image);
+        QTRY_VERIFY_WITH_TIMEOUT(image->property("status").toInt() == 1, 5000);
+
+        auto *changelog = item(pane, "detailChangelog");
+        QVERIFY(changelog);
+        QVERIFY(!changelog->property("visible").toBool());
+        auto *toggle = item(pane, "changelogToggle");
+        QVERIFY(toggle);
+        QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
+        QVERIFY(changelog->property("visible").toBool());
+        QVERIFY(changelog->property("text").toString().contains(QStringLiteral("Updated")));
+
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!pane->property("visible").toBool());
+        QTest::keyClick(window, 'D');
+        QVERIFY(pane->property("visible").toBool());
+
+        // Arrow keys move the list selection and replace the pane's contents.
+        QVERIFY(QMetaObject::invokeMethod(browse, "focusList"));
+        auto *list = item(window->contentItem(), "addonList");
+        QVERIFY(list);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(list->property("currentIndex").toInt(), 1);
+        QCOMPARE(title->property("text").toString(), QString("SkyUI"));
+        auto *installButton = item(pane, "detailInstallButton");
+        QVERIFY(installButton);
+        QCOMPARE(installButton->property("text").toString(), QString("Installed"));
+        QVERIFY(!installButton->property("enabled").toBool());
+
+        // No image means the placeholder, not a network error.
+        details.showPreview("");
+        auto *placeholder = item(pane, "detailPlaceholder");
+        QVERIFY(placeholder);
+        QVERIFY(placeholder->property("visible").toBool());
+        QVERIFY(!image->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void detailsPaneOpensFromInstalledRow() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        writeFixture(cache);
+        const QJsonArray images{QStringLiteral("https://cdn-eso.mmoui.com/full.png")};
+        QVERIFY(QDir().mkpath(cache + "/details"));
+        write(cache + "/details/2.json",
+              QJsonDocument(envelope(QDateTime::currentMSecsSinceEpoch(),
+                                     QJsonArray{richDetail("2", images, QJsonArray())})).toJson());
+        QVERIFY(writeAddonManifest(addon, "SkyUI", "SkyUI", "1.0", "## Description: Local notes\n"));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(dir.filePath("backups"));
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        BackupManager backupMgr(&index);
+        KeyBindings keys(dir.filePath("config"));
+        AddonDetails details(&index, &translator);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *browse = item(window->contentItem(), "browseView");
+        QVERIFY(browse);
+        QVERIFY(QMetaObject::invokeMethod(browse, "releaseFocus"));
+        QTest::keyClick(window, '2');
+        QCOMPARE(window->property("section").toInt(), 1);
+
+        auto *pane = item(window->contentItem(), "installedDetailsPane");
+        QVERIFY(pane);
+        QVERIFY(!pane->property("visible").toBool());
+        auto *rowArea = item(window->contentItem(), "installedRowArea");
+        QVERIFY(rowArea);
+        const QPointF centre = rowArea->mapToScene(QPointF(rowArea->width() / 2, rowArea->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, centre.toPoint());
+        QVERIFY(pane->property("visible").toBool());
+        auto *title = item(pane, "detailTitle");
+        QVERIFY(title);
+        QCOMPARE(title->property("text").toString(), QString("SkyUI"));
+        auto *description = item(pane, "detailDescription");
+        QVERIFY(description);
+        QVERIFY(description->property("text").toString().contains(QStringLiteral("better")));
+        auto *remove = item(pane, "detailRemoveButton");
+        QVERIFY(remove);
+        QVERIFY(remove->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!pane->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
 };
+
 
 QTEST_MAIN(MMOAddonManagerTests)
 #include "mmoam_tests.moc"

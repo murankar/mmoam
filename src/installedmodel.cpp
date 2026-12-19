@@ -27,6 +27,7 @@ struct Group {
     QString title;
     QString author;
     QString version;
+    QString description;
     QStringList dependsOn;
     QStringList savedVariables;
     QStringList savedVariablesPerCharacter;
@@ -166,6 +167,8 @@ void InstalledModel::refresh() {
                 group.title = item.title;
             if (!item.author.isEmpty() && group.author.isEmpty())
                 group.author = item.author;
+            if (group.description.isEmpty() && !item.description.isEmpty())
+                group.description = item.description;
         }
     }
 
@@ -201,6 +204,7 @@ void InstalledModel::refresh() {
         row.insert(QStringLiteral("title"), group.title.isEmpty() ? group.folders.first() : group.title);
         row.insert(QStringLiteral("author"), group.author);
         row.insert(QStringLiteral("installedVersion"), group.version);
+        row.insert(QStringLiteral("description"), group.description);
         row.insert(QStringLiteral("isLibrary"), group.isLibrary);
         row.insert(QStringLiteral("dependencies"), group.dependsOn);
         row.insert(QStringLiteral("savedVariables"), group.savedVariables);

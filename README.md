@@ -21,6 +21,10 @@ a Tamriel Trade Centre price-table helper is deferred; see [Roadmap](#roadmap).
 - Searchable, cached browse view over the public mmoui ESO file and category
   lists, with multi-select installs, checksum-verified downloads and safe
   archive extraction.
+- A master–detail pane in Browse and Installed: click a row or press `D`/Enter
+  to see the ESOUI image, metadata, a BBCode-to-plain-text description and a
+  collapsible changelog. Details are cached on disk, so opened add-ons keep
+  working offline; a missing image falls back to the app icon.
 - Update detection against mmoui's canonical version, explicit per-add-on and
   bulk updates, and confirmed removal — both backed up first.
 - Transitive dependency resolution from each archive's manifest after it has
@@ -42,9 +46,15 @@ a Tamriel Trade Centre price-table helper is deferred; see [Roadmap](#roadmap).
 
 Searches by name or author, filters by category and installed state, and
 selects several add-ons at once. `Space` toggles the current row, `Return`
-installs the selection, `Ctrl+R` refreshes the catalog. Each download is
-verified against its MD5, unpacked into a staging directory inside AddOns, and
-only moved into place after the dependency dialog is answered.
+installs the selection, `Ctrl+R` refreshes the catalog. The right-hand details
+pane (`D`) opens for the selected row: its image loads asynchronously with an
+app-icon fallback, and its description and changelog are converted from ESOUI
+BBCode into selectable plain text. Arrow keys move the list selection and
+update the pane; `Enter` on a focused row opens it and `Escape` closes it. The
+pane also has Install (disabled for an already-installed add-on) and **View on
+ESOUI** actions. Each download is verified against its MD5, unpacked into a
+staging directory inside AddOns, and only moved into place after the dependency
+dialog is answered.
 
 ### Installed
 
@@ -52,7 +62,9 @@ Lists every folder in AddOns, merging folders that share one catalog `UIDir`.
 "Updates only" narrows the list to releases that differ from mmoui's
 `UIVersion`. `U` updates the selected add-on, `Delete` asks before backing up
 and removing it, `Return` updates all. Missing dependencies get a badge and an
-Install dependencies action.
+Install dependencies action. Clicking a row (or `D`) opens the same details
+pane: it prefers catalog data when the folder matches a UID, and otherwise
+shows only the local manifest's Description, with no image.
 
 ### Backups
 
@@ -146,8 +158,10 @@ cmake --install build --prefix ~/.local   # try it in the launcher
 
 The tests use temporary config directories, fake homes, a local `QTcpServer`
 for the catalog and downloads, and real zip fixtures written with libarchive;
-they never touch your ESO files or need network access. The look harness can
-also feed fixtures without touching real settings: `MMOAM_CONFIG_DIR` overrides
+they never touch your ESO files or need network access. The BBCode converter
+and the details model are covered separately (including nested tags, malformed
+input, disk-cache reuse, thumbnail fallback and local-manifest fallback). The
+look harness can also feed fixtures without touching real settings: `MMOAM_CONFIG_DIR` overrides
 the settings directory, `XDG_CACHE_HOME` relocates `~/.cache/mmoam` and
 `MMOAM_API_BASE` replaces the mmoui endpoint.
 
@@ -185,6 +199,8 @@ content pane to the sidebar.
 | `A` | About this app | Global |
 | `Up` / `Down` / `Enter` | Move sidebar selection / open view | Global |
 | `Ctrl+Right` | Focus content (changeable) | Global |
+| `D` | Show/hide add-on details (changeable) | Global |
+| `Up` / `Down` / `Enter` (row selection) | Move the list selection / open details | Browse, Installed |
 | `Escape` | Back to sidebar (also cancels dialogs) | Global |
 | `1`–`6` | Browse / Installed / Backups / Settings / About / Help (silent) | Global |
 | `Space` (Browse) | Toggle selection | Browse |
@@ -221,9 +237,10 @@ backed up before the saved folders are copied back.
 ## Roadmap
 
 - **Done (M2–M8):** window shell, settings and first-launch gate, catalog
-  browse and install, Installed view with update detection, dependency
-  resolver, SavedVariables and add-on backups with restore, Help view,
-  customizable keybindings, dependency-aware removal, packaging and docs.
+  browse and install, add-on details panes, Installed view with update
+  detection, dependency resolver, SavedVariables and add-on backups with
+  restore, Help view, customizable keybindings, dependency-aware removal,
+  packaging and docs.
 - **`pts` server:** only `live` and `liveeu` are managed; a `pts` folder is
   left untouched.
 - **World of Warcraft** as a second game profile alongside ESO.

@@ -41,6 +41,7 @@ const ActionDef kActions[] = {
     {"refreshInstalled", "Ctrl+R", "installed"},
     {"backUpNow", "B", "backups"},
     {"refreshBackups", "R", "backups"},
+    {"toggleDetails", "D", "global"},
 };
 
 const ActionDef *findAction(const QString &id) {
@@ -123,6 +124,7 @@ QString KeyBindings::nameFor(const QString &id) const {
     if (id == QLatin1String("refreshInstalled")) return tr("Rescan installed add-ons");
     if (id == QLatin1String("backUpNow")) return tr("Back up SavedVariables");
     if (id == QLatin1String("refreshBackups")) return tr("Refresh backups");
+    if (id == QLatin1String("toggleDetails")) return tr("Show add-on details");
     return id;
 }
 

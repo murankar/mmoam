@@ -87,6 +87,25 @@ Item {
         searchField.focus = false
     }
 
+    function openDetails(uid) {
+        if (uid === "")
+            return
+        addonDetails.openCatalog(uid, addonIndex.addonFor(uid))
+    }
+
+    function openCurrentDetails() {
+        if (list.currentIndex < 0 && list.count > 0)
+            list.currentIndex = 0
+        browse.openDetails(browse.currentUid())
+    }
+
+    function closeDetails() {
+        addonDetails.close()
+        list.forceActiveFocus()
+    }
+
+    function focusList() { list.forceActiveFocus() }
+    function showDetailsPreview() { addonDetails.showPreview("") }
 
     ColumnLayout {
         anchors.fill: parent
@@ -226,130 +245,162 @@ Item {
             color: theme.colors.red || theme.foreground
         }
 
-        ListView {
-            id: list
-            objectName: "addonList"
+        RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            model: browse.results
-            spacing: 8
-            currentIndex: -1
-            delegate: Item {
-                required property var modelData
-                required property int index
-                width: ListView.view.width
-                height: 76
+            spacing: 12
 
-                MouseArea {
-                    anchors.fill: parent
-                    preventStealing: true
-                    onClicked: {
-                        list.currentIndex = index
-                        browse.toggle(modelData.uid)
+            ListView {
+                id: list
+                objectName: "addonList"
+                Layout.preferredWidth: 360
+                Layout.minimumWidth: 170
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                model: browse.results
+                spacing: 8
+                currentIndex: -1
+                Keys.onReturnPressed: browse.openDetails(browse.currentUid())
+                Keys.onUpPressed: {
+                    list.decrementCurrentIndex()
+                    if (addonDetails.open)
+                        browse.openDetails(browse.currentUid())
+                }
+                Keys.onDownPressed: {
+                    list.incrementCurrentIndex()
+                    if (addonDetails.open)
+                        browse.openDetails(browse.currentUid())
+                }
+                delegate: Item {
+                    required property var modelData
+                    required property int index
+                    width: ListView.view.width
+                    height: 76
+
+                    MouseArea {
+                        objectName: "addonRowArea"
+                        anchors.fill: parent
+                        preventStealing: true
+                        onClicked: {
+                            list.currentIndex = index
+                            list.forceActiveFocus()
+                            browse.openDetails(modelData.uid)
+                        }
                     }
-                }
 
-                // A separator makes two stacked rows readable at a glance.
-                Rectangle {
-                    objectName: "rowDivider"
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 1
-                    color: theme.colors.selection || theme.background
-                    opacity: 0.7
-                    visible: index < browse.results.length - 1
-                }
-
-                Rectangle {
-                    anchors.fill: parent
-                    color: ListView.isCurrentItem ? theme.colors.selection || theme.background : "transparent"
-                    radius: Math.min(4, theme.radius)
-                }
-
-                CheckBox {
-                    id: check
-                    objectName: "addonCheck"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: !modelData.installed
-                    enabled: !modelData.installed
-                    checked: browse.selected.indexOf(modelData.uid) !== -1
-                    onClicked: {
-                        list.currentIndex = index
-                        browse.toggle(modelData.uid)
+                    // A separator makes two stacked rows readable at a glance.
+                    Rectangle {
+                        objectName: "rowDivider"
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: theme.colors.selection || theme.background
+                        opacity: 0.7
+                        visible: index < browse.results.length - 1
                     }
-                    Material.roundedScale: theme.radius
-                }
 
-                ColumnLayout {
-                    anchors.left: check.right
-                    anchors.leftMargin: check.visible ? 8 : 0
-                    anchors.right: badge.left
-                    anchors.rightMargin: 8
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 2
+                    Rectangle {
+                        anchors.fill: parent
+                        color: ListView.isCurrentItem ? theme.colors.selection || theme.background : "transparent"
+                        radius: Math.min(4, theme.radius)
+                    }
+
+                    CheckBox {
+                        id: check
+                        objectName: "addonCheck"
+                        anchors.left: parent.left
+                        anchors.leftMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: !modelData.installed
+                        enabled: !modelData.installed
+                        checked: browse.selected.indexOf(modelData.uid) !== -1
+                        onClicked: {
+                            list.currentIndex = index
+                            browse.toggle(modelData.uid)
+                        }
+                        Material.roundedScale: theme.radius
+                    }
+
+                    ColumnLayout {
+                        anchors.left: check.right
+                        anchors.leftMargin: check.visible ? 8 : 0
+                        anchors.right: badge.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 2
+                        Label {
+                            Layout.fillWidth: true
+                            text: modelData.name
+                            color: theme.foreground
+                            elide: Text.ElideRight
+                            font.bold: true
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: modelData.author + "  ·  v" + modelData.version + "  ·  " + modelData.category
+                            elide: Text.ElideRight
+                            color: theme.colors.light_foreground || theme.foreground
+                            font.pixelSize: 12
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("%1 downloads · %2 this month").arg(translator.language ? modelData.downloads.toLocaleString(Qt.locale(), "f", 0) : modelData.downloads)
+                                      .arg(translator.language ? modelData.monthly.toLocaleString(Qt.locale(), "f", 0) : modelData.monthly)
+                            elide: Text.ElideRight
+                            color: theme.colors.light_foreground || theme.foreground
+                            font.pixelSize: 12
+                        }
+                    }
+
                     Label {
-                        Layout.fillWidth: true
-                        text: modelData.name
-                        color: theme.foreground
-                        elide: Text.ElideRight
+                        id: badge
+                        objectName: "installedBadge"
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.top: parent.top
+                        anchors.topMargin: 8
+                        visible: modelData.installed
+                        text: qsTr("Installed")
+                        color: theme.accent
                         font.bold: true
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: modelData.author + "  ·  v" + modelData.version + "  ·  " + modelData.category
-                        elide: Text.ElideRight
-                        color: theme.colors.light_foreground || theme.foreground
                         font.pixelSize: 12
                     }
                     Label {
-                        Layout.fillWidth: true
-                        text: qsTr("%1 downloads · %2 this month").arg(translator.language ? modelData.downloads.toLocaleString(Qt.locale(), "f", 0) : modelData.downloads)
-                                  .arg(translator.language ? modelData.monthly.toLocaleString(Qt.locale(), "f", 0) : modelData.monthly)
-                        elide: Text.ElideRight
-                        color: theme.colors.light_foreground || theme.foreground
+                        objectName: "itemStatus"
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 8
+                        text: {
+                            const job = browse.stateOf(modelData.uid)
+                            return job ? browse.stateLabel(job.state) : ""
+                        }
+                        color: {
+                            const job = browse.stateOf(modelData.uid)
+                            return job && job.error ? (theme.colors.red || theme.foreground) : theme.foreground
+                        }
                         font.pixelSize: 12
+                        elide: Text.ElideRight
+                        ToolTip.text: {
+                            const job = browse.stateOf(modelData.uid)
+                            return job && job.error ? job.error : ""
+                        }
+                        ToolTip.visible: ToolTip.text !== ""
                     }
                 }
+            }
 
-                Label {
-                    id: badge
-                    objectName: "installedBadge"
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.top: parent.top
-                    anchors.topMargin: 8
-                    visible: modelData.installed
-                    text: qsTr("Installed")
-                    color: theme.accent
-                    font.bold: true
-                    font.pixelSize: 12
-                }
-                Label {
-                    objectName: "itemStatus"
-                    anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 8
-                    text: {
-                        const job = browse.stateOf(modelData.uid)
-                        return job ? browse.stateLabel(job.state) : ""
-                    }
-                    color: {
-                        const job = browse.stateOf(modelData.uid)
-                        return job && job.error ? (theme.colors.red || theme.foreground) : theme.foreground
-                    }
-                    font.pixelSize: 12
-                    elide: Text.ElideRight
-                    ToolTip.text: {
-                        const job = browse.stateOf(modelData.uid)
-                        return job && job.error ? job.error : ""
-                    }
-                    ToolTip.visible: ToolTip.text !== ""
-                }
+            AddonDetailsPane {
+                id: browseDetailsPane
+                objectName: "browseDetailsPane"
+                Layout.preferredWidth: 300
+                Layout.minimumWidth: 190
+                Layout.maximumWidth: 420
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                mode: 0
             }
         }
 

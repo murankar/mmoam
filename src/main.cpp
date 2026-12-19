@@ -7,6 +7,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlProperty>
 #include <QQmlContext>
+#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTimer>
@@ -14,6 +15,7 @@
 
 #include <iostream>
 
+#include "addondetails.h"
 #include "addonindex.h"
 #include "backupmanager.h"
 #include "backend.h"
@@ -28,6 +30,17 @@ namespace {
 // One source of truth: QML reads Qt.application.version and --version prints
 // the same string.
 constexpr const char *kVersion = "0.1.0";
+
+// QML visual children are not necessarily QObject children, so the harness
+// finds panes by walking the item tree.
+QQuickItem *findItem(QQuickItem *from, const QString &name) {
+    if (!from) return nullptr;
+    for (QQuickItem *child : from->childItems()) {
+        if (child->objectName() == name) return child;
+        if (QQuickItem *found = findItem(child, name)) return found;
+    }
+    return nullptr;
+}
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -69,6 +82,7 @@ int main(int argc, char *argv[]) {
     Backend backend;
     KeyBindings keyBindings;
     AddonIndex addonIndex;
+    AddonDetails addonDetails(&addonIndex, &translator);
     Installer installer(&addonIndex);
     InstalledModel installed(&addonIndex, &installer);
     BackupManager backups(&addonIndex);
@@ -115,6 +129,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
     engine.rootContext()->setContextProperty("addonIndex", &addonIndex);
+    engine.rootContext()->setContextProperty("addonDetails", &addonDetails);
     engine.rootContext()->setContextProperty("installer", &installer);
     engine.rootContext()->setContextProperty("installedModel", &installed);
     engine.rootContext()->setContextProperty("backupManager", &backups);
@@ -151,6 +166,23 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("OMARCHY_LOOK_HELP"))
             if (auto *overlay = engine.rootObjects().constFirst()->findChild<QObject *>("help"))
                 QMetaObject::invokeMethod(overlay, "open");
+        // Details pane previews: the image is a local fixture path, never a
+        // network fetch, so screenshots work offline and touch no user data.
+        if (qEnvironmentVariableIsSet("OMARCHY_LOOK_DETAILS")) {
+            addonDetails.showPreview(qEnvironmentVariable("MMOAM_LOOK_DETAILS_IMAGE"));
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+            QString section = qEnvironmentVariable("OMARCHY_LOOK_SECTION");
+            if (section.isEmpty()) section = qEnvironmentVariable("OMARCHY_LOOK_VIEW");
+            const char *paneName = section.toInt() == 1 ? "installedDetailsPane" : "browseDetailsPane";
+            if (QQuickItem *pane = findItem(window->contentItem(), QString::fromLatin1(paneName))) {
+                if (qEnvironmentVariableIsSet("OMARCHY_LOOK_CHANGELOG")) {
+                    QMetaObject::invokeMethod(pane, "expandChangelog");
+                    QMetaObject::invokeMethod(pane, "scrollToChangelog");
+                }
+                if (qEnvironmentVariableIsSet("OMARCHY_LOOK_SCROLL"))
+                    QMetaObject::invokeMethod(pane, "scrollToDescription");
+            }
+        }
         if (const QString section = qEnvironmentVariable("OMARCHY_LOOK_VIEW"); !section.isEmpty())
             QQmlProperty::write(engine.rootObjects().constFirst(), "section", section.toInt());
         if (qEnvironmentVariableIsSet("OMARCHY_LOOK_REBIND"))

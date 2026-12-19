@@ -69,6 +69,7 @@ ApplicationWindow {
     }
     onSectionChanged: {
         win.sidebarIndex = win.section
+        addonDetails.close()
         if (win.section === 2) backupsPage.refresh()
     }
     Connections {
@@ -99,10 +100,27 @@ ApplicationWindow {
             else if (firstRun.opened) firstRun.close()
             else if (aboutDialog.opened) aboutDialog.close()
             else if (help.opened) help.close()
-            else win.focusSidebar()
+            else if (addonDetails.open) {
+                // Closing details keeps the list's keyboard focus.
+                addonDetails.close()
+                if (win.section === 0) browsePage.focusList()
+                else if (win.section === 1) installedPage.focusList()
+            } else win.focusSidebar()
         }
     }
     Shortcut { sequence: keyBindings.sequences["focusContent"]; enabled: !win.typing && !win.dialogOpen; onActivated: win.focusContent() }
+    Shortcut {
+        sequence: keyBindings.sequences["toggleDetails"]
+        enabled: !win.typing && !win.dialogOpen && (win.section === 0 || win.section === 1)
+        onActivated: {
+            if (addonDetails.open) {
+                addonDetails.close()
+                if (win.section === 0) browsePage.focusList()
+                else installedPage.focusList()
+            } else if (win.section === 0) browsePage.openCurrentDetails()
+            else installedPage.openCurrentDetails()
+        }
+    }
     // Number shortcuts still work but are no longer shown on the sidebar or
     // advertised in the shortcut table; arrows and Enter are the way in.
     Shortcut { sequence: keyBindings.sequences["goBrowse"]; enabled: !win.typing; onActivated: win.openSection(0) }
@@ -247,6 +265,9 @@ ApplicationWindow {
                         function focusSearch() { browse.focusSearch() }
                         function focusContent() { browse.focusSearch() }
                         function releaseFocus() { browse.releaseFocus() }
+                        function openCurrentDetails() { browse.openCurrentDetails() }
+                        function closeDetails() { browse.closeDetails() }
+                        function focusList() { browse.focusList() }
 
                         BrowseView {
                             id: browse
@@ -268,6 +289,9 @@ ApplicationWindow {
                         function updateAll() { installed.updateAll() }
                         function toggleUpdatesOnly() { installed.toggleUpdatesOnly() }
                         function confirmRemoval() { installed.confirmRemoval() }
+                        function openCurrentDetails() { installed.openCurrentDetails() }
+                        function closeDetails() { installed.closeDetails() }
+                        function focusList() { installed.focusList() }
 
                         InstalledView {
                             id: installed
