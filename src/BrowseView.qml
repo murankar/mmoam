@@ -36,6 +36,9 @@ Item {
         case "downloading": return qsTr("Downloading")
         case "verifying": return qsTr("Verifying")
         case "extracting": return qsTr("Extracting")
+        case "staged": return qsTr("Staged")
+        case "skipped": return qsTr("Skipped")
+        case "cancelled": return qsTr("Cancelled")
         case "done": return qsTr("Done")
         case "failed": return qsTr("Failed")
         default: return ""
@@ -186,6 +189,15 @@ Item {
                 value: installer.total > 0 ? installer.completed / installer.total : 0
                 Material.roundedScale: theme.radius
             }
+        }
+
+        Label {
+            objectName: "installerWarning"
+            Layout.fillWidth: true
+            visible: installer.warning !== ""
+            text: installer.warning
+            wrapMode: Text.Wrap
+            color: theme.colors.red || theme.foreground
         }
 
         ListView {

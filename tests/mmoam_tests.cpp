@@ -25,6 +25,7 @@
 
 #include "addonindex.h"
 #include "backend.h"
+#include "dependencyresolver.h"
 #include "filepicker.h"
 #include "installer.h"
 #include "installedmodel.h"
@@ -376,6 +377,96 @@ protected:
         connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
     }
 };
+
+QJsonObject catalogEntry(const QString &uid, const QString &name, const QString &dir, const QString &version) {
+    QJsonObject object;
+    object.insert("UID", uid);
+    object.insert("UICATID", "53");
+    object.insert("UIName", name);
+    object.insert("UIAuthorName", "tester");
+    object.insert("UIVersion", version);
+    object.insert("UIDate", QDateTime::currentMSecsSinceEpoch());
+    object.insert("UIDownloadTotal", QStringLiteral("100"));
+    object.insert("UIDownloadMonthly", QStringLiteral("10"));
+    object.insert("UIFavoriteTotal", QStringLiteral("1"));
+    object.insert("UIDir", QJsonArray{dir});
+    object.insert("UIFileInfoURL", QStringLiteral("https://www.esoui.com/info") + uid);
+    return object;
+}
+
+QJsonArray dependencyCatalog() {
+    return QJsonArray{catalogEntry("1", "Base", "Base", "1.0"),
+                      catalogEntry("2", "LibAddonMenu", "LibAddonMenu-2.0", "30"),
+                      catalogEntry("3", "Dressing Room", "DressingRoomAlt", "1.0"),
+                      catalogEntry("4", "SkyUI", "SkyUI", "5.0"),
+                      catalogEntry("5", "Lib Utilities", "LibUtilities", "1.0"),
+                      catalogEntry("6", "LibB", "LibB", "1.0"),
+                      catalogEntry("7", "LibC", "LibC", "2.0"),
+                      catalogEntry("8", "Extra", "Extra", "1.0"),
+                      catalogEntry("9", "Extra2", "Extra2", "1.0"),
+                      catalogEntry("10", "LibB2", "LibB2", "1.0")};
+}
+
+struct DepAddon {
+    QString uid;
+    QString folder;
+    QByteArray zip;
+};
+
+QByteArray zipWithManifest(const QString &folder, const QString &manifest) {
+    return makeZip({{folder + QLatin1Char('/') + folder + ".txt", manifest.toUtf8()},
+                    {folder + "/marker.txt", QByteArray("new")}});
+}
+
+QList<DepAddon> depAddons() {
+    return QList<DepAddon>{
+        {"1", "Base", zipWithManifest("Base", "## Title: Base\n## Version: 1.0\n## DependsOn: LibB, LibC >=2\n")},
+        {"6", "LibB", zipWithManifest("LibB", "## Title: LibB\n## Version: 1.0\n## DependsOn: LibC\n")},
+        {"7", "LibC", zipWithManifest("LibC", "## Title: LibC\n## Version: 2.0\n")},
+        {"8", "Extra", zipWithManifest("Extra", "## Title: Extra\n## Version: 1.0\n## DependsOn: LibB2\n")},
+        {"9", "Extra2", zipWithManifest("Extra2", "## Title: Extra2\n## Version: 1.0\n## DependsOn: LibB2\n")},
+        {"10", "LibB2", zipWithManifest("LibB2", "## Title: LibB2\n## Version: 1.0\n")}};
+}
+
+void writeDepDownloads(FixtureServer &server, const QString &cache) {
+    for (const DepAddon &addon : depAddons()) {
+        QVERIFY(!addon.zip.isEmpty());
+        const QString url = server.baseUrl() + "/downloads/" + addon.uid + ".zip";
+        server.routes.insert("/downloads/" + addon.uid + ".zip", addon.zip);
+        writeDetails(cache, addon.uid, QCryptographicHash::hash(addon.zip, QCryptographicHash::Md5).toHex(), url,
+                     {addon.folder});
+        const QJsonObject details = detailObject(addon.uid,
+                                                 QCryptographicHash::hash(addon.zip, QCryptographicHash::Md5).toHex(),
+                                                 url, {addon.folder});
+        server.routes.insert("/filedetails/" + addon.uid + ".json", QJsonDocument(QJsonArray{details}).toJson());
+    }
+}
+
+QVariantMap depInfo(const QString &folder, const QString &name, const QString &version, const QStringList &deps) {
+    QVariantMap map;
+    map.insert("folder", folder);
+    map.insert("name", name);
+    map.insert("author", "tester");
+    map.insert("version", version);
+    map.insert("dependsOn", deps);
+    return map;
+}
+
+QVariantMap depRow(const QVariantList &rows, const QString &name) {
+    for (const QVariant &entry : rows)
+        if (entry.toMap().value("name").toString() == name)
+            return entry.toMap();
+    return QVariantMap();
+}
+
+QStringList folderNames(const QString &addonDir) {
+    QStringList names;
+    for (const QFileInfo &info : QDir(addonDir).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (!info.fileName().startsWith(QStringLiteral(".mmoam-")))
+            names << info.fileName();
+    names.sort();
+    return names;
+}
 
 } // namespace
 
@@ -1379,6 +1470,361 @@ private slots:
         QTRY_VERIFY(help->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void resolverMatchesFoldersTitlesConstraintsAndCatalogUids() {
+        QTemporaryDir cache;
+        writeIndexArray(cache.path(), dependencyCatalog());
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        DependencyResolver resolver(&index);
+
+        QVariantList candidates;
+        candidates << depInfo("first", "First", "1.0",
+                              {"LibAddonMenu-2.0>=30", "Dressing Room", "SkyUI", "Lib Utilities", "LibB >=2",
+                               "NoSuchLib"});
+        QVariantMap optional = depInfo("first", "First", "1.0", {});
+        optional.insert("optionalDependsOn", QStringList{"OptionalThing >=1"});
+        candidates << optional;
+        candidates << depInfo("second", "Second", "1.0", {"SkyUI", "NoSuchLib"});
+
+        QVariantList available;
+        available << depInfo("LibAddonMenu-2.0", "LibAddonMenu", "30", {});
+        available << depInfo("DressingRoomAlt", "Dressing Room", "1.0", {});
+        available << depInfo("LibUtilities", "Lib Utilities", "1.0", {});
+        available << depInfo("LibB", "LibB", "1.0", {});
+
+        const QVariantList rows = resolver.resolve(candidates, available);
+        QCOMPARE(depRow(rows, "LibAddonMenu-2.0").value("state").toString(), QString("satisfied"));
+        QCOMPARE(depRow(rows, "Dressing Room").value("state").toString(), QString("satisfied"));
+        QCOMPARE(depRow(rows, "Lib Utilities").value("state").toString(), QString("satisfied"));
+        const QVariantMap sky = depRow(rows, "SkyUI");
+        QCOMPARE(sky.value("state").toString(), QString("missing"));
+        QCOMPARE(sky.value("uid").toString(), QString("4"));
+        QCOMPARE(sky.value("author").toString(), QString("tester"));
+        QVERIFY(sky.value("requiredBy").toString().contains(QStringLiteral("First")));
+        QVERIFY(sky.value("requiredBy").toString().contains(QStringLiteral("Second")));
+        const QVariantMap libB = depRow(rows, "LibB");
+        QCOMPARE(libB.value("state").toString(), QString("outdated"));
+        QCOMPARE(libB.value("installedVersion").toString(), QString("1.0"));
+        QCOMPARE(libB.value("uid").toString(), QString("6"));
+        QCOMPARE(depRow(rows, "NoSuchLib").value("state").toString(), QString("unresolved"));
+        QVERIFY(depRow(rows, "NoSuchLib").value("uid").toString().isEmpty());
+        QVERIFY(depRow(rows, "OptionalThing").isEmpty());
+        QCOMPARE(resolver.missingCount(), 2); // SkyUI and the outdated LibB.
+
+        // A version at the constraint is satisfied, and a bare name needs no
+        // version at all.
+        QVariantList newer = available;
+        for (QVariant &entry : newer) {
+            QVariantMap map = entry.toMap();
+            if (map.value("folder").toString() == QStringLiteral("LibB"))
+                map.insert("version", QStringLiteral("2.0"));
+            entry = map;
+        }
+        const QVariantList satisfied = resolver.resolve({candidates.first()}, newer);
+        QCOMPARE(depRow(satisfied, "LibB").value("state").toString(), QString("satisfied"));
+    }
+
+    void resolverWalksTransitiveDependenciesAndStopsAtCycles() {
+        QTemporaryDir cache;
+        writeIndexArray(cache.path(), dependencyCatalog());
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        DependencyResolver resolver(&index);
+
+        const QVariantList cycle{depInfo("a", "LibCycleA", "1.0", {"LibCycleB"}),
+                                 depInfo("b", "LibCycleB", "1.0", {"LibCycleC"}),
+                                 depInfo("c", "LibCycleC", "1.0", {"LibCycleA"})};
+        const QVariantList rows = resolver.resolve(cycle, cycle);
+        QCOMPARE(rows.size(), 3);
+        for (const QVariant &entry : rows)
+            QCOMPARE(entry.toMap().value("state").toString(), QString("satisfied"));
+
+        // A→B→C, with only A staged: B and C both need catalog UIDs.
+        const QVariantList chain{depInfo("a", "A", "1.0", {"LibC"})};
+        const QVariantList missing = resolver.resolve(chain, chain);
+        QCOMPARE(missing.size(), 1);
+        QCOMPARE(depRow(missing, "LibC").value("state").toString(), QString("missing"));
+    }
+
+    void installStagesBeforeMovingAndConfirmsDependencies() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        QVERIFY(QDir().mkpath(addon));
+        QVERIFY(QDir().mkpath(cache));
+        writeIndexArray(cache, dependencyCatalog());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        writeDepDownloads(server, cache);
+
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(dir.filePath("backups"));
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+
+        QSignalSpy pending(&installer, &Installer::confirmationPendingChanged);
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(installer.confirmationPending(), 5000);
+        QCOMPARE(finished.count(), 0);
+        QVERIFY(folderNames(addon).isEmpty());
+        QVERIFY(!QDir(addon).entryList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
+        QVERIFY(pending.count() > 0);
+
+        const QVariantList rows = installer.pendingDependencies();
+        QCOMPARE(depRow(rows, "LibB").value("state").toString(), QString("missing"));
+        QCOMPARE(depRow(rows, "LibC").value("state").toString(), QString("missing"));
+        QVERIFY(depRow(rows, "LibB").value("requiredBy").toString().contains(QStringLiteral("Base")));
+        // LibC is a dependency of a dependency, not just of the requested one.
+        QVERIFY(depRow(rows, "LibC").value("requiredBy").toString().contains(QStringLiteral("LibB")));
+
+        QVERIFY(QMetaObject::invokeMethod(&installer, "confirmWithDependencies"));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(finished.first().at(0).toBool());
+        QCOMPARE(folderNames(addon), (QStringList{"Base", "LibB", "LibC"}));
+        QVERIFY(QFileInfo::exists(addon + "/LibC/marker.txt"));
+        QVERIFY(installer.items().size() == 3);
+        for (const QVariant &entry : installer.items())
+            QCOMPARE(entry.toMap().value("state").toString(), QString("done"));
+        for (const QFileInfo &info : QDir(addon).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+            QVERIFY(!info.fileName().startsWith(QStringLiteral(".mmoam-")));
+        QVERIFY(installer.warning().isEmpty());
+        QCOMPARE(installed.missingDependenciesCount(), 0);
+    }
+
+    void installDeclineKeepsRequestedAndBadgesMissingDependency() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        QVERIFY(QDir().mkpath(addon));
+        writeIndexArray(cache, dependencyCatalog());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        writeDepDownloads(server, cache);
+
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(dir.filePath("backups"));
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        installed.setBackupDir(dir.filePath("backups"));
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(installer.confirmationPending(), 5000);
+        QVERIFY(QMetaObject::invokeMethod(&installer, "confirmWithoutDependencies"));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QCOMPARE(folderNames(addon), (QStringList{"Base"}));
+        QVERIFY(installer.warning().contains(QStringLiteral("without dependencies")));
+        const QVariantMap base = installedRow(installed, "1");
+        QVERIFY(base.value("missingDependencies").toStringList().contains(QStringLiteral("LibB")));
+        QVERIFY(base.value("missingDependencies").toStringList().contains(QStringLiteral("LibC")));
+        QVERIFY(installed.missingDependenciesCount() >= 2);
+
+        // The badge's action uses the same pipeline and clears once satisfied.
+        QSignalSpy second(&installer, &Installer::finished);
+        installed.installDependencies("1");
+        QTRY_VERIFY_WITH_TIMEOUT(second.count() > 0, 5000);
+        QCOMPARE(folderNames(addon), (QStringList{"Base", "LibB", "LibC"}));
+        QVERIFY(installedRow(installed, "1").value("missingDependencies").toStringList().isEmpty());
+        QCOMPARE(installed.missingDependenciesCount(), 0);
+    }
+
+    void installCancelRemovesStagingAndInstallsNothing() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        QVERIFY(QDir().mkpath(addon));
+        writeIndexArray(cache, dependencyCatalog());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        writeDepDownloads(server, cache);
+
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(installer.confirmationPending(), 5000);
+        QVERIFY(QMetaObject::invokeMethod(&installer, "cancelConfirmation"));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(!finished.first().at(0).toBool());
+        QVERIFY(folderNames(addon).isEmpty());
+        QVERIFY(QDir(addon).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+        QVERIFY(installer.items().first().toMap().value("state").toString() == QString("cancelled"));
+        QVERIFY(installer.warning().contains(QStringLiteral("cancelled")));
+        QVERIFY(!installer.running());
+    }
+
+    void installWithOnlyUnresolvedDependenciesProceedsWithWarning() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        QVERIFY(QDir().mkpath(addon));
+        writeIndexArray(cache, dependencyCatalog());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        writeDepDownloads(server, cache);
+        const QByteArray zip = zipWithManifest("Base", "## Title: Base\n## Version: 1.0\n## DependsOn: NoSuchLib\n");
+        server.routes.insert("/downloads/1.zip", zip);
+        writeDetails(cache, "1", QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex(),
+                     server.baseUrl() + "/downloads/1.zip", {"Base"});
+
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        QSignalSpy pending(&installer, &Installer::confirmationPendingChanged);
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        const bool succeeded = finished.first().at(0).toBool();
+        QVERIFY(succeeded);
+        QCOMPARE(pending.count(), 0);
+        QVERIFY(QFileInfo::exists(addon + "/Base/marker.txt"));
+        QVERIFY(installer.warning().contains(QStringLiteral("NoSuchLib")));
+    }
+
+    void installedViewShowsDependencyBadgeAndDialog() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        writeIndexArray(cache, dependencyCatalog());
+        QVERIFY(writeAddonManifest(addon, "Base", "Base", "1.0", "## DependsOn: LibB\n"));
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        writeDepDownloads(server, cache);
+        // Extra has one satisfied, one missing and one unresolved dependency,
+        // so the dialog can show all three sections at once.
+        const QByteArray extra = zipWithManifest("Extra", "## Title: Extra\n## Version: 1.0\n"
+                                                         "## DependsOn: LibB, LibB2, NoSuchLib\n");
+        server.routes.insert("/downloads/8.zip", extra);
+        writeDetails(cache, "8", QCryptographicHash::hash(extra, QCryptographicHash::Md5).toHex(),
+                     server.baseUrl() + "/downloads/8.zip", {"Extra"});
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        installed.setBackupDir(backups);
+        installed.setAddonDir(addon);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto *browse = item(window->contentItem(), "browseView");
+        QVERIFY(browse);
+        QVERIFY(QMetaObject::invokeMethod(browse, "releaseFocus"));
+        QTest::keyClick(window, '2');
+        QCOMPARE(window->property("section").toInt(), 1);
+
+        auto *badge = item(window->contentItem(), "missingDependencyBadge");
+        QVERIFY(badge);
+        QVERIFY(badge->property("visible").toBool());
+        QVERIFY(badge->property("text").toString().contains(QStringLiteral("LibB")));
+        auto *action = item(window->contentItem(), "installDependenciesButton");
+        QVERIFY(action);
+        QVERIFY(action->property("visible").toBool());
+        QSignalSpy first(&installer, &Installer::finished);
+        QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
+        // LibB itself needs LibC, so installing the dependency opens the
+        // same dialog again before anything is moved into AddOns.
+        auto *dialog = window->findChild<QObject *>("dependencyDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *confirmDep = window->findChild<QObject *>("dependencyConfirmButton");
+        QVERIFY(confirmDep);
+        QVERIFY(QMetaObject::invokeMethod(confirmDep, "clicked"));
+        QTRY_VERIFY_WITH_TIMEOUT(first.count() > 0, 5000);
+        QVERIFY(QFileInfo::exists(addon + "/LibB/marker.txt"));
+        QTRY_VERIFY(!badge->property("visible").toBool());
+
+        // Declining from the real dialog installs Extra but not LibB2.
+        auto *installedView = item(window->contentItem(), "installedView");
+        QVERIFY(installedView);
+        QVERIFY(QMetaObject::invokeMethod(installedView, "releaseFocus"));
+        window->setProperty("section", 0);
+        QCOMPARE(window->property("section").toInt(), 0);
+        auto *search = item(window->contentItem(), "searchField");
+        QVERIFY(search);
+        search->setProperty("text", QStringLiteral("Extra"));
+        auto *list = item(window->contentItem(), "addonList");
+        QVERIFY(list);
+        QCOMPARE(list->property("count").toInt(), 2);
+        auto *check = item(window->contentItem(), "addonCheck");
+        QVERIFY(check);
+        QVERIFY(QMetaObject::invokeMethod(check, "clicked"));
+        auto *installButton = item(window->contentItem(), "installSelectedButton");
+        QVERIFY(installButton);
+        QVERIFY(QMetaObject::invokeMethod(installButton, "clicked"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(window->findChild<QObject *>("dependencyInstalledHeading")->property("visible").toBool());
+        QVERIFY(window->findChild<QObject *>("dependencyToAddHeading")->property("visible").toBool());
+        QVERIFY(window->findChild<QObject *>("dependencyUnresolvedHeading")->property("visible").toBool());
+        QVERIFY(window->findChild<QObject *>("dependencyConfirmButton"));
+        auto *decline = window->findChild<QObject *>("dependencyDeclineButton");
+        QVERIFY(decline);
+        QSignalSpy declined(&installer, &Installer::finished);
+        QVERIFY(QMetaObject::invokeMethod(decline, "clicked"));
+        QTRY_VERIFY_WITH_TIMEOUT(declined.count() > 0, 5000);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(QFileInfo::exists(addon + "/Extra/marker.txt"));
+        QVERIFY(!QFileInfo::exists(addon + "/LibB2"));
+        QVERIFY(installer.warning().contains(QStringLiteral("without dependencies")));
+        auto *warningLabel = item(window->contentItem(), "installerWarning");
+        QVERIFY(warningLabel);
+        QVERIFY(warningLabel->property("visible").toBool());
+
+        // Escape cancels outright: neither the requested add-on nor its
+        // dependency is moved into AddOns.
+        search->setProperty("text", QStringLiteral("Extra2"));
+        QCOMPARE(list->property("count").toInt(), 1);
+        check = item(window->contentItem(), "addonCheck");
+        QVERIFY(check);
+        QVERIFY(QMetaObject::invokeMethod(check, "clicked"));
+        QSignalSpy cancelled(&installer, &Installer::finished);
+        QVERIFY(QMetaObject::invokeMethod(installButton, "clicked"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY_WITH_TIMEOUT(cancelled.count() > 0, 5000);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(!QFileInfo::exists(addon + "/Extra2"));
+        QVERIFY(!QFileInfo::exists(addon + "/LibB2"));
+
+        // Enter takes the primary action, installing the missing dependency.
+        QSignalSpy accepted(&installer, &Installer::finished);
+        QVERIFY(QMetaObject::invokeMethod(installButton, "clicked"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_VERIFY_WITH_TIMEOUT(accepted.count() > 0, 5000);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(QFileInfo::exists(addon + "/LibB2/marker.txt"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

@@ -19,7 +19,9 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    readonly property bool dependencyDialogOpen: dependencyDialog.opened
     readonly property bool typing: addonField.activeFocus || backupField.activeFocus
+                                   || win.dependencyDialogOpen
                                    || (win.section === 0 && browsePage.searchActive)
                                    || (win.section === 1 && (installedPage.searchActive || installedPage.dialogOpen))
     property int section: 0
@@ -46,6 +48,15 @@ ApplicationWindow {
                 firstRun.close()
         }
     }
+    Connections {
+        target: installer
+        function onConfirmationPendingChanged() {
+            if (installer.confirmationPending)
+                dependencyDialog.open()
+            else if (dependencyDialog.opened)
+                dependencyDialog.close()
+        }
+    }
 
     // Single-key shortcuts go quiet while a path field has the keyboard.
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
@@ -59,16 +70,26 @@ ApplicationWindow {
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: aboutDialog.open() }
     Shortcut { sequence: "Space"; enabled: win.section === 0 && !win.typing; onActivated: browsePage.toggleCurrent() }
     Shortcut { sequence: "Space"; enabled: win.section === 1 && !win.typing; onActivated: installedPage.toggleUpdatesOnly() }
-    Shortcut { sequence: "Return"; enabled: win.section === 0 && !win.typing && browsePage.selectedCount > 0; onActivated: browsePage.installSelected() }
-    Shortcut { sequence: "Return"; enabled: win.section === 1 && !win.typing; onActivated: installedPage.updateAll() }
+    // Enter and Escape have one explicit meaning while the dependency dialog
+    // is up; the ordinary actions stay as they were when it is closed.
+    Shortcut {
+        sequence: "Return"
+        enabled: win.dependencyDialogOpen || (!win.typing && (win.section === 0 || win.section === 1))
+        onActivated: {
+            if (win.dependencyDialogOpen) installer.confirmWithDependencies()
+            else if (win.section === 0 && browsePage.selectedCount > 0) browsePage.installSelected()
+            else if (win.section === 1) installedPage.updateAll()
+        }
+    }
     Shortcut { sequence: "Ctrl+R"; enabled: win.section === 0 || win.section === 1; onActivated: win.section === 1 ? installedPage.refresh() : browsePage.refresh() }
     Shortcut { sequence: "U"; enabled: win.section === 1 && !win.typing && !installer.running; onActivated: installedPage.updateCurrent() }
     Shortcut { sequence: "Delete"; enabled: win.section === 1 && !win.typing && !installer.running; onActivated: installedPage.confirmRemoval() }
     Shortcut {
         sequence: "Escape"
-        enabled: !win.typing
+        enabled: !win.typing || win.dependencyDialogOpen
         onActivated: {
-            if (firstRun.opened) firstRun.close()
+            if (dependencyDialog.opened) installer.cancelConfirmation()
+            else if (firstRun.opened) firstRun.close()
             else if (aboutDialog.opened) aboutDialog.close()
             else if (help.opened) help.close()
         }
@@ -405,6 +426,190 @@ ApplicationWindow {
                             Item { Layout.fillHeight: true }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // Dependencies are only known after the archives have been unpacked into
+    // staging. This dialog is the one point where the user decides whether to
+    // include them; Enter accepts, Escape cancels, and declining still installs
+    // the requested add-ons with an explicit warning.
+    Dialog {
+        id: dependencyDialog
+        objectName: "dependencyDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.NoAutoClose
+        title: qsTr("Install dependencies?")
+        Material.roundedScale: theme.radius
+        implicitWidth: 560
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+
+        property var deps: installer.pendingDependencies
+        readonly property var installedDeps: deps.filter(function (dep) { return dep.state === "satisfied" })
+        readonly property var toAddDeps: deps.filter(function (dep) {
+            return dep.state === "missing" || dep.state === "outdated"
+        })
+        readonly property var unresolvedDeps: deps.filter(function (dep) { return dep.state === "unresolved" })
+
+        onOpened: dependencyArea.forceActiveFocus()
+
+        Flickable {
+            id: dependencyArea
+            implicitWidth: 500
+            implicitHeight: Math.min(360, dependencyColumn.implicitHeight + 8)
+            clip: true
+            contentWidth: width
+            contentHeight: dependencyColumn.implicitHeight
+            // A modal popup receives the keys before window shortcuts do.
+            Keys.onEscapePressed: installer.cancelConfirmation()
+            Keys.onReturnPressed: installer.confirmWithDependencies()
+            Keys.onEnterPressed: installer.confirmWithDependencies()
+            ColumnLayout {
+                id: dependencyColumn
+                width: dependencyArea.width
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+
+                Label {
+                    objectName: "dependencyIntro"
+                    Layout.fillWidth: true
+                    text: qsTr("These add-ons need other add-ons to work.")
+                    wrapMode: Text.Wrap
+                    color: theme.foreground
+                }
+
+                Label {
+                    objectName: "dependencyInstalledHeading"
+                    Layout.fillWidth: true
+                    Layout.topMargin: 4
+                    visible: dependencyDialog.installedDeps.length > 0
+                    text: qsTr("Already installed")
+                    font.bold: true
+                    color: theme.accent
+                }
+                Repeater {
+                    model: dependencyDialog.installedDeps
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Label {
+                            text: "✓"
+                            color: theme.accent
+                            font.bold: true
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: modelData.name + (modelData.author ? "  ·  " + modelData.author : "")
+                                  + "  ·  " + qsTr("Needed by %1").arg(modelData.requiredBy)
+                            elide: Text.ElideRight
+                            color: theme.foreground
+                            font.pixelSize: 13
+                        }
+                    }
+                }
+
+                Label {
+                    objectName: "dependencyToAddHeading"
+                    Layout.fillWidth: true
+                    Layout.topMargin: 4
+                    visible: dependencyDialog.toAddDeps.length > 0
+                    text: qsTr("Will be added")
+                    font.bold: true
+                    color: theme.accent
+                }
+                Repeater {
+                    model: dependencyDialog.toAddDeps
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 1
+                        Label {
+                            Layout.fillWidth: true
+                            text: modelData.name + (modelData.author ? "  ·  " + modelData.author : "")
+                                  + (modelData.state === "outdated" ? "  ·  " + qsTr("Update") : "")
+                            elide: Text.ElideRight
+                            color: theme.foreground
+                            font.pixelSize: 13
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Needed by %1").arg(modelData.requiredBy)
+                            color: theme.colors.muted || theme.foreground
+                            font.pixelSize: 12
+                            elide: Text.ElideRight
+                        }
+                    }
+                }
+
+                Label {
+                    objectName: "dependencyUnresolvedHeading"
+                    Layout.fillWidth: true
+                    Layout.topMargin: 4
+                    visible: dependencyDialog.unresolvedDeps.length > 0
+                    text: qsTr("Not found in the catalog")
+                    font.bold: true
+                    color: theme.colors.red || theme.foreground
+                }
+                Repeater {
+                    model: dependencyDialog.unresolvedDeps
+                    delegate: Label {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        text: modelData.name + "  ·  " + qsTr("Needed by %1").arg(modelData.requiredBy)
+                        wrapMode: Text.Wrap
+                        color: theme.colors.red || theme.foreground
+                        font.pixelSize: 13
+                    }
+                }
+            }
+        }
+
+        footer: RowLayout {
+            spacing: 8
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Button {
+                objectName: "dependencyCancelButton"
+                text: qsTr("Cancel")
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: installer.cancelConfirmation()
+            }
+            Item { Layout.fillWidth: true }
+            Button {
+                objectName: "dependencyDeclineButton"
+                text: qsTr("Install without dependencies")
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: installer.confirmWithoutDependencies()
+            }
+            Button {
+                id: dependencyConfirmButton
+                objectName: "dependencyConfirmButton"
+                text: qsTr("Install with dependencies")
+                highlighted: true
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: installer.confirmWithDependencies()
+                background: Rectangle {
+                    color: theme.accent
+                    radius: Math.min(4, theme.radius)
+                }
+                contentItem: Label {
+                    text: dependencyConfirmButton.text
+                    font: dependencyConfirmButton.font
+                    color: theme.accentForeground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
                 }
             }
         }

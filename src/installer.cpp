@@ -2,6 +2,7 @@
 
 #include "addonindex.h"
 #include "backup.h"
+#include "manifest.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -17,6 +18,8 @@
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QtConcurrent>
+
+#include <algorithm>
 
 namespace {
 
@@ -112,11 +115,16 @@ void removeTree(const QString &path) {
     QDir(path).removeRecursively();
 }
 
+QString depKey(const QVariantMap &dep) {
+    return dep.value(QStringLiteral("name")).toString().trimmed().toCaseFolded();
+}
+
 } // namespace
 
 Installer::Installer(AddonIndex *index, const QString &cacheDir, QObject *parent)
     : QObject(parent),
       m_index(index),
+      m_resolver(index, this),
       m_cacheDir(QDir::cleanPath(cacheDir.isEmpty()
                                      ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
                                      : cacheDir)),
@@ -128,6 +136,7 @@ Installer::~Installer() {
     // Do not let a worker's callback find a half-destroyed installer.
     m_watcher->disconnect(this);
     m_watcher->waitForFinished();
+    cleanupStaging();
 }
 
 void Installer::setAddonDir(const QString &dir) {
@@ -166,6 +175,27 @@ void Installer::setError(const QString &message) {
     }
 }
 
+void Installer::setWarning(const QString &message) {
+    if (m_warning != message) {
+        m_warning = message;
+        emit warningChanged();
+    }
+}
+
+void Installer::setConfirmationPending(bool pending) {
+    if (m_confirmationPending == pending)
+        return;
+    m_confirmationPending = pending;
+    emit confirmationPendingChanged();
+}
+
+void Installer::setPendingDependencies(const QVariantList &dependencies) {
+    if (m_pendingDependencies == dependencies)
+        return;
+    m_pendingDependencies = dependencies;
+    emit pendingDependenciesChanged();
+}
+
 void Installer::updateItems() {
     emit itemsChanged();
     emit progressChanged();
@@ -178,6 +208,7 @@ void Installer::setItemState(int index, const QString &state, const QString &ite
     item.insert("state", state);
     item.insert("error", itemError);
     item.insert("progress", state == QStringLiteral("done") ? 1
+                           : state == QStringLiteral("staged") ? 0.9
                            : state == QStringLiteral("extracting") ? 0.8
                            : state == QStringLiteral("verifying") ? 0.5
                            : state == QStringLiteral("downloading") ? 0.2 : 0);
@@ -186,7 +217,7 @@ void Installer::setItemState(int index, const QString &state, const QString &ite
 }
 
 void Installer::begin(const QVariantList &uids, bool updateMode) {
-    if (m_running) {
+    if (m_running || m_confirmationPending) {
         setError(tr("An install is already running."));
         return;
     }
@@ -199,6 +230,12 @@ void Installer::begin(const QVariantList &uids, bool updateMode) {
         return;
     }
     setError(QString());
+    setWarning(QString());
+    setPendingDependencies({});
+    cleanupStaging();
+    m_toAdd.clear();
+    m_unresolved.clear();
+    m_dependencyRounds = 0;
     m_updateMode = updateMode;
     m_items.clear();
     for (const QVariant &value : uids) {
@@ -209,6 +246,8 @@ void Installer::begin(const QVariantList &uids, bool updateMode) {
         item.insert("state", QStringLiteral("queued"));
         item.insert("error", QString());
         item.insert("progress", 0);
+        item.insert("dependency", false);
+        item.insert("update", updateMode);
         m_items << item;
     }
     m_total = m_items.size();
@@ -231,7 +270,7 @@ void Installer::update(const QVariantList &uids) {
 }
 
 void Installer::next() {
-    if (!m_running)
+    if (!m_running || m_confirmationPending)
         return;
     int index = -1;
     for (int i = 0; i < m_items.size(); ++i)
@@ -240,7 +279,7 @@ void Installer::next() {
             break;
         }
     if (index < 0) {
-        complete();
+        collectDependencies();
         return;
     }
     const QString uid = m_items.at(index).toMap().value("uid").toString();
@@ -300,10 +339,11 @@ void Installer::startExtraction(int index, const QString &uid, const QByteArray 
     }
 
     // Staging lives inside AddOns, so the final move is a rename on the same
-    // filesystem and never leaves a half-extracted addon behind.
-    m_staging = std::make_unique<QTemporaryDir>(m_addonDir + "/.mmoam-stage-XXXXXX");
-    if (!m_staging->isValid()) {
-        m_staging.reset();
+    // filesystem and never leaves a half-extracted addon behind. It is kept
+    // until the dependency check and the user's answer are done.
+    auto staging = std::make_shared<QTemporaryDir>(m_addonDir + "/.mmoam-stage-XXXXXX");
+    if (!staging->isValid()) {
+        staging.reset();
         failItem(index, tr("Could not create a staging folder in the add-on folder."));
         return;
     }
@@ -312,8 +352,11 @@ void Installer::startExtraction(int index, const QString &uid, const QByteArray 
     m_activeIndex = index;
     m_activeUid = uid;
     m_activeDirs = details.value("dirs").toStringList();
+    m_activeName = m_items.at(index).toMap().value("name").toString();
+    m_activeUpdate = m_items.at(index).toMap().value("update").toBool();
+    m_activeStage = staging;
     m_activeJob = std::make_shared<Job>();
-    const QString stage = m_staging->path();
+    const QString stage = staging->path();
     auto job = m_activeJob;
     m_watcher->setFuture(QtConcurrent::run([zipPath, stage, job] { job->error = unpackZip(zipPath, stage); }));
 }
@@ -323,13 +366,17 @@ void Installer::extractionFinished() {
         return;
     const int index = m_activeIndex;
     const QString uid = m_activeUid;
+    const QString name = m_activeName;
     const QStringList dirs = m_activeDirs;
+    const bool update = m_activeUpdate;
+    auto staging = m_activeStage;
     const QString reason = m_activeJob->error;
     m_activeIndex = -1;
     m_activeJob.reset();
+    m_activeStage.reset();
 
     if (!reason.isEmpty()) {
-        m_staging.reset();
+        staging.reset();
         if (reason == QStringLiteral("unsafe"))
             failItem(index, tr("The archive contains unsafe paths and was rejected."));
         else if (reason == QStringLiteral("unsupported"))
@@ -339,22 +386,127 @@ void Installer::extractionFinished() {
         return;
     }
 
-    QString error;
-    const bool moved = moveIntoPlace(uid, dirs, &error);
-    m_staging.reset();
-    if (!moved) {
-        failItem(index, error);
-        return;
-    }
-    rescan();
-    setItemState(index, QStringLiteral("done"));
-    ++m_completed;
-    updateItems();
+    Staged staged;
+    staged.uid = uid;
+    staged.name = name;
+    staged.dirs = dirs;
+    staged.update = update;
+    staged.dir = staging;
+    m_staged.insert(uid, staged);
+    setItemState(index, QStringLiteral("staged"));
     next();
 }
 
-bool Installer::moveIntoPlace(const QString &uid, const QStringList &dirs, QString *error) {
-    const QDir staging(m_staging->path());
+void Installer::collectDependencies() {
+    QList<dependencies::AddonInfo> stagedInfos, availableInfos;
+    for (const Staged &staged : m_staged) {
+        const QList<Manifest> manifests = manifest::scan(staged.dir->path());
+        for (const Manifest &entry : manifests)
+            stagedInfos << dependencies::fromManifest(entry, staged.uid);
+    }
+    for (const Manifest &entry : manifest::scan(m_addonDir))
+        availableInfos << dependencies::fromManifest(entry);
+    availableInfos << stagedInfos;
+
+    const QList<dependencies::Dependency> found = m_resolver.resolveTyped(stagedInfos, availableInfos);
+    bool queuedMore = false;
+    for (const dependencies::Dependency &dep : found) {
+        const QVariantMap map = dep.toMap();
+        const QString nameKey = depKey(map);
+        if (nameKey.isEmpty())
+            continue;
+        if (dep.state == QStringLiteral("missing") || dep.state == QStringLiteral("outdated")) {
+            m_toAdd.insert(nameKey, map);
+            const QString uid = dep.uid;
+            if (uid.isEmpty() || m_staged.contains(uid))
+                continue;
+            bool alreadyQueued = false;
+            for (const QVariant &entry : m_items)
+                if (entry.toMap().value("uid").toString() == uid) {
+                    alreadyQueued = true;
+                    break;
+                }
+            if (alreadyQueued)
+                continue;
+            // A bounded number of rounds keeps a bad catalog from staging
+            // dependencies forever; the resolver's visited set breaks cycles.
+            if (m_dependencyRounds >= 24)
+                continue;
+            ++m_dependencyRounds;
+            QVariantMap item;
+            item.insert("uid", uid);
+            item.insert("name", dep.name);
+            item.insert("state", QStringLiteral("queued"));
+            item.insert("error", QString());
+            item.insert("progress", 0);
+            item.insert("dependency", true);
+            item.insert("update", dep.state == QStringLiteral("outdated"));
+            m_items << item;
+            queuedMore = true;
+        } else if (dep.state == QStringLiteral("unresolved")) {
+            m_unresolved.insert(nameKey, map);
+        }
+
+        // A dependency discovered earlier may now be staged and therefore
+        // satisfied. Keep it in "will be added", but add every add-on that
+        // needs it — including dependencies of dependencies — to the label.
+        if (m_toAdd.contains(nameKey)) {
+            QVariantMap stored = m_toAdd.value(nameKey);
+            QStringList required = stored.value(QStringLiteral("requiredByList")).toStringList();
+            for (const QString &by : dep.requiredBy)
+                if (!required.contains(by))
+                    required << by;
+            stored.insert(QStringLiteral("requiredByList"), required);
+            stored.insert(QStringLiteral("requiredBy"), required.join(QStringLiteral(", ")));
+            m_toAdd.insert(nameKey, stored);
+        }
+    }
+    if (queuedMore) {
+        m_total = m_items.size();
+        m_currentName = QString();
+        emit progressChanged();
+        updateItems();
+        next();
+        return;
+    }
+    finishStaging();
+}
+
+void Installer::finishStaging() {
+    QVariantList all;
+    for (auto it = m_toAdd.cbegin(); it != m_toAdd.cend(); ++it)
+        all << it.value();
+    // Satisfied dependencies are only worth showing when there is something
+    // to decide; they are the "already installed" rows in the dialog.
+    for (const QVariant &entry : m_resolver.dependencies()) {
+        const QVariantMap map = entry.toMap();
+        if (map.value("state").toString() == QStringLiteral("satisfied") && !m_toAdd.contains(depKey(map)))
+            all << map;
+    }
+    for (auto it = m_unresolved.cbegin(); it != m_unresolved.cend(); ++it)
+        all << it.value();
+    std::stable_sort(all.begin(), all.end(), [](const QVariant &a, const QVariant &b) {
+        const QVariantMap left = a.toMap(), right = b.toMap();
+        return left.value("name").toString().compare(right.value("name").toString(), Qt::CaseInsensitive) < 0;
+    });
+    setPendingDependencies(all);
+
+    if (!m_toAdd.isEmpty()) {
+        setConfirmationPending(true);
+        return; // Wait for one of the three explicit answers.
+    }
+    if (!m_unresolved.isEmpty() && m_warning.isEmpty()) {
+        QStringList names;
+        for (auto it = m_unresolved.cbegin(); it != m_unresolved.cend(); ++it)
+            names << it.value().value(QStringLiteral("name")).toString();
+        setWarning(tr("No catalog entry is available for: %1.").arg(names.join(QStringLiteral(", "))));
+    }
+    applyStaged(true);
+}
+
+bool Installer::moveIntoPlace(const Staged &staged, QString *error) {
+    const QDir staging(staged.dir->path());
+    const QStringList &dirs = staged.dirs;
     QList<QPair<QString, QString>> moves;
     for (const QFileInfo &info : staging.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot)) {
         if (matchesFolder(info.fileName(), dirs))
@@ -367,8 +519,9 @@ bool Installer::moveIntoPlace(const QString &uid, const QStringList &dirs, QStri
 
     // An update keeps every replaced folder under the shared backup layout;
     // a plain install only needs a temporary copy until the move succeeds.
-    const QString stamp = m_updateMode ? backup::stampDir(m_backupDir) : QString();
-    if (m_updateMode && !QDir().mkpath(stamp)) {
+    const bool update = staged.update;
+    const QString stamp = update ? backup::stampDir(m_backupDir) : QString();
+    if (update && !QDir().mkpath(stamp)) {
         *error = tr("Could not create the backup folder.");
         return false;
     }
@@ -391,9 +544,9 @@ bool Installer::moveIntoPlace(const QString &uid, const QStringList &dirs, QStri
     for (const auto &move : moves) {
         const QString name = QFileInfo(move.first).fileName();
         if (QFileInfo::exists(move.second)) {
-            const QString old = m_updateMode
+            const QString old = update
                                     ? stamp + QLatin1Char('/') + name
-                                    : m_addonDir + QStringLiteral("/.mmoam-old-") + uid + QLatin1Char('-') + name
+                                    : m_addonDir + QStringLiteral("/.mmoam-old-") + staged.uid + QLatin1Char('-') + name
                                           + QLatin1Char('-') + QString::number(QDateTime::currentMSecsSinceEpoch());
             if (!QFile::rename(move.second, old)) {
                 rollback();
@@ -411,12 +564,12 @@ bool Installer::moveIntoPlace(const QString &uid, const QStringList &dirs, QStri
         }
         placed << move.second;
     }
-    if (m_updateMode) {
+    if (update) {
         QStringList backed;
         for (const auto &entry : backups)
             backed << QFileInfo(entry.second).fileName();
         QString manifestError;
-        if (!backed.isEmpty() && !backup::writeManifest(stamp, uid, backed, QStringLiteral("update"), &manifestError)) {
+        if (!backed.isEmpty() && !backup::writeManifest(stamp, staged.uid, backed, QStringLiteral("update"), &manifestError)) {
             rollback();
             *error = tr("Could not write the backup manifest.");
             return false;
@@ -428,6 +581,63 @@ bool Installer::moveIntoPlace(const QString &uid, const QStringList &dirs, QStri
     return true;
 }
 
+void Installer::applyStaged(bool withDependencies) {
+    setConfirmationPending(false);
+    QStringList leftOut;
+    bool success = true;
+
+    // Dependencies go in first, so a requested add-on never briefly sits in
+    // AddOns without the libraries it needs.
+    QList<int> order;
+    for (int i = 0; i < m_items.size(); ++i)
+        if (m_items.at(i).toMap().value("dependency").toBool())
+            order << i;
+    for (int i = 0; i < m_items.size(); ++i)
+        if (!m_items.at(i).toMap().value("dependency").toBool())
+            order << i;
+
+    for (int index : order) {
+        const QVariantMap item = m_items.at(index).toMap();
+        if (item.value("state").toString() == QStringLiteral("failed"))
+            continue; // Keep the reason the download or extraction failed.
+        const QString uid = item.value("uid").toString();
+        if (!withDependencies && item.value("dependency").toBool()) {
+            leftOut << item.value("name").toString();
+            setItemState(index, QStringLiteral("skipped"));
+            continue;
+        }
+        const Staged staged = m_staged.value(uid);
+        if (!staged.dir) {
+            setItemState(index, QStringLiteral("failed"), tr("The staged add-on was lost."));
+            success = false;
+            continue;
+        }
+        QString error;
+        if (!moveIntoPlace(staged, &error)) {
+            setItemState(index, QStringLiteral("failed"), error);
+            success = false;
+        } else {
+            setItemState(index, QStringLiteral("done"));
+        }
+    }
+    for (const QVariant &entry : m_items)
+        if (entry.toMap().value("state").toString() == QStringLiteral("failed"))
+            success = false;
+    cleanupStaging();
+    rescan();
+    m_completed = m_items.size();
+    updateItems();
+    if (!withDependencies && !leftOut.isEmpty())
+        setWarning(tr("Installed without dependencies: %1. The add-on may not work without them.")
+                       .arg(leftOut.join(QStringLiteral(", "))));
+    complete(success);
+}
+
+void Installer::cleanupStaging() {
+    m_staged.clear();
+    m_activeStage.reset();
+}
+
 void Installer::failItem(int index, const QString &message) {
     setItemState(index, QStringLiteral("failed"), message);
     ++m_completed;
@@ -435,11 +645,61 @@ void Installer::failItem(int index, const QString &message) {
     next();
 }
 
-void Installer::complete() {
+void Installer::confirmWithDependencies() {
+    if (!m_confirmationPending || !m_running)
+        return;
+    applyStaged(true);
+}
+
+void Installer::confirmWithoutDependencies() {
+    if (!m_confirmationPending || !m_running)
+        return;
+    applyStaged(false);
+}
+
+void Installer::cancelConfirmation() {
+    if (!m_confirmationPending)
+        return;
+    setConfirmationPending(false);
+    setPendingDependencies({});
+    setWarning(tr("Install cancelled. No add-ons were changed."));
+    for (int i = 0; i < m_items.size(); ++i)
+        setItemState(i, QStringLiteral("cancelled"));
+    cleanupStaging();
+    m_toAdd.clear();
+    m_unresolved.clear();
+    m_completed = m_items.size();
+    updateItems();
+    complete(false);
+}
+
+void Installer::showDependencyPreview() {
+    // Look-harness only: real rows come from staged manifests.
+    QVariantList rows;
+    auto row = [&](const QString &name, const QString &state, const QString &by, const QString &author) {
+        QVariantMap map;
+        map.insert("name", name);
+        map.insert("state", state);
+        map.insert("requiredBy", by);
+        map.insert("author", author);
+        map.insert("version", QStringLiteral("2.0"));
+        rows << map;
+    };
+    row(QStringLiteral("LibStub"), QStringLiteral("satisfied"), QStringLiteral("LibAddonMenu"), QStringLiteral("shamgar"));
+    row(QStringLiteral("LibAddonMenu-2.0"), QStringLiteral("missing"), QStringLiteral("Dressing Room"),
+        QStringLiteral("sirinsidiator"));
+    row(QStringLiteral("Lib Utilities"), QStringLiteral("missing"), QStringLiteral("LibAddonMenu-2.0"),
+        QStringLiteral("dolby"));
+    row(QStringLiteral("UnknownLibrary"), QStringLiteral("unresolved"), QStringLiteral("SkyUI"), QString());
+    setPendingDependencies(rows);
+    setConfirmationPending(true);
+}
+
+void Installer::complete(bool success) {
     m_running = false;
     m_jobLock.reset();
     emit runningChanged();
-    emit finished(m_completed == m_total);
+    emit finished(success);
 }
 
 void Installer::clear() {
@@ -450,5 +710,8 @@ void Installer::clear() {
     m_total = 0;
     m_currentName.clear();
     setError(QString());
+    setWarning(QString());
+    setPendingDependencies({});
+    setConfirmationPending(false);
     updateItems();
 }

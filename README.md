@@ -5,8 +5,9 @@
 A small, keyboard-first Omarchy app for managing Elder Scrolls Online add-ons.
 It delivers the window shell, settings, first-launch gate, ESO folder
 detection, the searchable mmoui add-on catalog, multi-select installation, and
-an Installed view with update detection, user-initiated updates and backed-up
-removal. Backups are not yet browsable in the app.
+an Installed view with update detection, user-initiated updates, backed-up
+removal and a dependency resolver with a confirm/decline dialog. Backups are
+not yet browsable in the app.
 
 MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0.
 
@@ -37,9 +38,27 @@ inside AddOns, validates the expected `UIDir` folders, then renames them into
 place. Existing folders are backed up until the replacement is in place and
 restored if a move fails. Zip entries with `..`, absolute paths, links or
 special files are rejected. Items move through queued → downloading →
-verifying → extracting → done/failed independently, so one failure does not
-stop the others. Add-ons are detected as installed by their `UIDir` folders on
-startup and after each install.
+verifying → extracting → staged → done/failed independently, so one failure
+does not stop the others. Nothing is moved into AddOns until dependencies have
+been read from the staged manifests and the user has answered the dialog.
+Add-ons are detected as installed by their `UIDir` folders on startup and
+after each install.
+
+### Add-on dependencies
+
+mmoui's filedetails do not carry `DependsOn`, so dependencies are read from the
+manifest of each archive *after* MD5 verification and extraction into staging.
+The resolver walks `DependsOn` transitively (matching folder or manifest title
+case-insensitively, honouring `>=` constraints and ignoring
+`OptionalDependsOn`), and missing libraries are staged from the catalog before
+the dialog opens — including dependencies of dependencies. Cycles are cut by a
+visited set. The dialog lists what is already installed, what will be added and
+names that are not in the catalog. "Install with dependencies" moves libraries
+first; "Install without dependencies" still installs the requested add-ons but
+shows a warning, and the Installed view keeps a "Missing dependency" badge
+with an Install dependencies action. Escape cancels everything and removes
+staging; Enter accepts. An install with no missing dependencies proceeds
+without a dialog.
 
 ## Installed add-ons, updates and removal
 
@@ -68,7 +87,7 @@ confirmation first, backs up the same way, then deletes the folders from
 AddOns. If a backup cannot be made, removal is aborted and nothing is deleted.
 SavedVariables in the live SavedVariables folder are left untouched.
 
-### Dependencies
+### Build dependencies
 
 Qt 6 Core, Network, Concurrent, Qml, Quick, QuickControls2, DBus and Svg come
 with Omarchy's `qt6-base`, `qt6-declarative` and `qt6-svg` packages. Archive
@@ -95,6 +114,8 @@ check the failed-refresh state with an unreachable server).
 | `Ctrl+R` | Refresh the catalog (Browse) or rescan installed add-ons (Installed) |
 | `Space` | Toggle selection (Browse) or the updates-only filter (Installed) |
 | `Return` | Install selected (Browse) or update all (Installed) |
+| `Return` | Confirm "Install with dependencies" in the dependency dialog |
+| `Escape` | Cancel the dependency dialog (nothing is installed) |
 | `U` | Update the selected add-on (Installed) |
 | `Delete` | Ask before removing the selected add-on (Installed) |
 | `A` | About this app |

@@ -1,19 +1,26 @@
 #pragma once
 
 #include <QFutureWatcher>
+#include <QHash>
 #include <QObject>
 #include <QStringList>
 #include <QVariantList>
 #include <memory>
+
+#include "dependencyresolver.h"
 
 class AddonIndex;
 class QTemporaryDir;
 
 // Installs selected add-ons one at a time. Every step is asynchronous, each
 // item has its own state, and the whole job holds an event-loop lock so the
-// app survives a window close until the install has finished. Updates reuse
-// this pipeline; the only difference is that replaced folders are kept under
-// <backupDir>/addons/<timestamp> instead of being discarded.
+// app survives a window close until the install has finished.
+//
+// Dependencies can only be read from an add-on's manifest, so an archive is
+// verified and unpacked into a staging folder first. Nothing is moved into
+// AddOns until the dependency check (and, when needed, the user's answer) is
+// done. Cancelling discards staging; declining moves only the requested
+// add-ons and reports the dependencies that were left out.
 class Installer : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
@@ -25,6 +32,9 @@ class Installer : public QObject {
     Q_PROPERTY(int total READ total NOTIFY progressChanged)
     Q_PROPERTY(QString currentName READ currentName NOTIFY progressChanged)
     Q_PROPERTY(QString cacheDir READ cacheDir CONSTANT)
+    Q_PROPERTY(bool confirmationPending READ confirmationPending NOTIFY confirmationPendingChanged)
+    Q_PROPERTY(QVariantList pendingDependencies READ pendingDependencies NOTIFY pendingDependenciesChanged)
+    Q_PROPERTY(QString warning READ warning NOTIFY warningChanged)
 
 public:
     explicit Installer(AddonIndex *index, const QString &cacheDir = {}, QObject *parent = nullptr);
@@ -39,6 +49,9 @@ public:
     int total() const { return m_total; }
     QString currentName() const { return m_currentName; }
     QString cacheDir() const { return m_cacheDir; }
+    bool confirmationPending() const { return m_confirmationPending; }
+    QVariantList pendingDependencies() const { return m_pendingDependencies; }
+    QString warning() const { return m_warning; }
 
     void setAddonDir(const QString &dir);
     void setBackupDir(const QString &dir);
@@ -48,6 +61,12 @@ public:
     Q_INVOKABLE void update(const QVariantList &uids);
     Q_INVOKABLE void clear();
     Q_INVOKABLE void rescan();
+    Q_INVOKABLE void confirmWithDependencies();
+    Q_INVOKABLE void confirmWithoutDependencies();
+    Q_INVOKABLE void cancelConfirmation();
+    // Feeds the dependency dialog with sample rows for the look harness; it
+    // never touches a user's add-ons.
+    Q_INVOKABLE void showDependencyPreview();
 
 signals:
     void itemsChanged();
@@ -57,11 +76,22 @@ signals:
     void backupDirChanged();
     void progressChanged();
     void finished(bool success);
+    void confirmationPendingChanged();
+    void pendingDependenciesChanged();
+    void warningChanged();
 
 private:
     struct Job {
         bool ok = false;
         QString error;
+    };
+
+    struct Staged {
+        QString uid;
+        QString name;
+        QStringList dirs;
+        bool update = false;
+        std::shared_ptr<QTemporaryDir> dir;
     };
 
     void begin(const QVariantList &uids, bool updateMode);
@@ -71,12 +101,20 @@ private:
     void download(int index, const QString &uid, const QVariantMap &details);
     void startExtraction(int index, const QString &uid, const QByteArray &zip, const QVariantMap &details);
     void extractionFinished();
-    bool moveIntoPlace(const QString &uid, const QStringList &dirs, QString *error);
+    bool moveIntoPlace(const Staged &staged, QString *error);
     void failItem(int index, const QString &message);
-    void complete();
+    void collectDependencies();
+    void finishStaging();
+    void applyStaged(bool withDependencies);
+    void cleanupStaging();
+    void setConfirmationPending(bool pending);
+    void setPendingDependencies(const QVariantList &dependencies);
+    void setWarning(const QString &message);
+    void complete(bool success);
     void setError(const QString &message);
 
     AddonIndex *m_index = nullptr;
+    DependencyResolver m_resolver;
     QString m_cacheDir;
     QString m_addonDir;
     QString m_backupDir;
@@ -88,10 +126,19 @@ private:
     int m_activeIndex = -1;
     QString m_activeUid;
     QStringList m_activeDirs;
+    QString m_activeName;
+    bool m_activeUpdate = false;
+    std::shared_ptr<QTemporaryDir> m_activeStage;
     std::shared_ptr<Job> m_activeJob;
     std::unique_ptr<QEventLoopLocker> m_jobLock;
-    std::unique_ptr<QTemporaryDir> m_staging;
+    QHash<QString, Staged> m_staged;
+    QHash<QString, QVariantMap> m_toAdd;
+    QHash<QString, QVariantMap> m_unresolved;
+    QVariantList m_pendingDependencies;
     QFutureWatcher<void> *m_watcher = nullptr;
     bool m_running = false;
     bool m_updateMode = false;
+    bool m_confirmationPending = false;
+    int m_dependencyRounds = 0;
+    QString m_warning;
 };

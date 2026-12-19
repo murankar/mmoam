@@ -95,6 +95,8 @@ int main(int argc, char *argv[]) {
             if (auto *view = engine.rootObjects().constFirst()->findChild<QObject *>("installedView"))
                 QMetaObject::invokeMethod(view, "showConfirmDialog");
         }
+        if (qEnvironmentVariableIsSet("OMARCHY_LOOK_DEPENDENCIES"))
+            installer.showDependencyPreview();
         const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
         for (int i = 0; i < keys.size(); ++i) {
             QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {

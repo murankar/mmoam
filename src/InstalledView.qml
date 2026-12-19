@@ -187,6 +187,15 @@ Item {
             }
         }
 
+        Label {
+            objectName: "installerWarning"
+            Layout.fillWidth: true
+            visible: installer.warning !== ""
+            text: installer.warning
+            wrapMode: Text.Wrap
+            color: theme.colors.red || theme.foreground
+        }
+
         ListView {
             id: list
             objectName: "installedList"
@@ -201,7 +210,7 @@ Item {
                 required property var modelData
                 required property int index
                 width: ListView.view.width
-                height: 92
+                height: 112
 
                 MouseArea {
                     anchors.fill: parent
@@ -256,6 +265,33 @@ Item {
                             text: qsTr("Invalid manifest")
                             color: theme.colors.red || theme.foreground
                             font.pixelSize: 12
+                        }
+                        Label {
+                            objectName: "missingDependencyBadge"
+                            Layout.fillWidth: true
+                            visible: row.modelData.missingDependencies.length > 0
+                            text: qsTr("Missing dependency: %1").arg(row.modelData.missingDependencies[0])
+                            elide: Text.ElideRight
+                            color: theme.colors.red || theme.foreground
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                        Button {
+                            id: installDependenciesButton
+                            objectName: "installDependenciesButton"
+                            visible: row.modelData.missingDependencies.length > 0
+                            enabled: !installer.running
+                            text: qsTr("Install dependencies")
+                            focusPolicy: Qt.NoFocus
+                            Material.roundedScale: theme.radius
+                            onClicked: installedModel.installDependencies(row.modelData.key)
+                            contentItem: Label {
+                                text: installDependenciesButton.text
+                                font: installDependenciesButton.font
+                                color: theme.accent
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
                         }
                     }
                 }

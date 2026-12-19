@@ -2,6 +2,7 @@
 
 #include "addonindex.h"
 #include "backup.h"
+#include "dependencyresolver.h"
 #include "installer.h"
 #include "manifest.h"
 
@@ -68,10 +69,14 @@ void InstalledModel::refresh() {
     if (m_addonDir.isEmpty()) {
         m_rows.clear();
         m_updates = 0;
+        m_missingDependencies = 0;
         emit addonsChanged();
         return;
     }
     const QList<Manifest> manifests = manifest::scan(m_addonDir);
+    QList<dependencies::AddonInfo> installedInfos;
+    for (const Manifest &entry : manifests)
+        installedInfos << dependencies::fromManifest(entry);
 
     QHash<QString, QVariantMap> byFolder;
     QHash<QString, QVariantMap> byName;
@@ -131,7 +136,28 @@ void InstalledModel::refresh() {
 
     QVariantList rows;
     int updates = 0;
+    int missing = 0;
     for (const Group &group : groups) {
+        // A badge survives a restart because it is derived from the manifest
+        // on disk, not from a transient note about a declined install.
+        dependencies::AddonInfo self;
+        self.folder = group.folders.isEmpty() ? QString() : group.folders.first();
+        self.name = group.title.isEmpty() ? self.folder : group.title;
+        self.author = group.author;
+        self.version = group.version;
+        self.uid = group.uid;
+        self.dependsOn = group.dependsOn;
+        const QList<dependencies::Dependency> missingDeps = dependencies::missingFor(self, installedInfos, m_index);
+        QStringList missingNames, missingUids;
+        QVariantList missingDetails;
+        for (const dependencies::Dependency &dep : missingDeps) {
+            missingNames << dep.name;
+            if (!dep.uid.isEmpty())
+                missingUids << dep.uid;
+            missingDetails << dep.toMap();
+        }
+        missing += missingDeps.size();
+
         QVariantMap row;
         row.insert(QStringLiteral("key"), group.uid.isEmpty() ? group.folders.first() : group.uid);
         row.insert(QStringLiteral("uid"), group.uid);
@@ -144,6 +170,9 @@ void InstalledModel::refresh() {
         row.insert(QStringLiteral("dependencies"), group.dependsOn);
         row.insert(QStringLiteral("savedVariables"), group.savedVariables);
         row.insert(QStringLiteral("savedVariablesPerCharacter"), group.savedVariablesPerCharacter);
+        row.insert(QStringLiteral("missingDependencies"), missingNames);
+        row.insert(QStringLiteral("missingDependencyUids"), missingUids);
+        row.insert(QStringLiteral("missingDependencyDetails"), missingDetails);
         row.insert(QStringLiteral("unknown"), group.uid.isEmpty());
         row.insert(QStringLiteral("invalid"), !group.anyValid);
 
@@ -165,6 +194,7 @@ void InstalledModel::refresh() {
 
     m_rows = rows;
     m_updates = updates;
+    m_missingDependencies = missing;
     emit addonsChanged();
 
     // Keep the catalog's Installed filter honest after a remove as well.
@@ -262,4 +292,38 @@ void InstalledModel::updateAll() {
     for (const QString &uid : uids)
         values << uid;
     m_installer->update(values);
+}
+
+void InstalledModel::installDependencies(const QString &key) {
+    const int at = rowFor(key);
+    if (at < 0 || !m_installer) {
+        setStatusMessage(tr("That add-on is no longer installed."));
+        return;
+    }
+    const QVariantMap row = m_rows.at(at).toMap();
+    QStringList uids, unknown;
+    for (const QVariant &entry : row.value("missingDependencyDetails").toList()) {
+        const QVariantMap dep = entry.toMap();
+        const QString uid = dep.value("uid").toString();
+        if (uid.isEmpty())
+            unknown << dep.value("name").toString();
+        else if (!uids.contains(uid))
+            uids << uid;
+    }
+    if (uids.isEmpty()) {
+        if (unknown.isEmpty())
+            setStatusMessage(tr("No missing dependencies were found."));
+        else
+            setStatusMessage(tr("No catalog entry is available for: %1.").arg(unknown.join(QStringLiteral(", "))));
+        return;
+    }
+    setStatusMessage(QString());
+    QVariantList values;
+    for (const QString &uid : uids)
+        values << uid;
+    // Updating keeps a copy of an older dependency under the backup folder.
+    if (!m_backupDir.isEmpty())
+        m_installer->update(values);
+    else
+        m_installer->install(values);
 }
