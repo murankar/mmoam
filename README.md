@@ -6,8 +6,8 @@ A small, keyboard-first Omarchy app for managing Elder Scrolls Online add-ons.
 It delivers the window shell, settings, first-launch gate, ESO folder
 detection, the searchable mmoui add-on catalog, multi-select installation, and
 an Installed view with update detection, user-initiated updates, backed-up
-removal and a dependency resolver with a confirm/decline dialog. Backups are
-not yet browsable in the app.
+removal and a dependency resolver with a confirm/decline dialog, plus a
+Backups view for whole-folder SavedVariables snapshots and their restore.
 
 MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0.
 
@@ -87,6 +87,34 @@ confirmation first, backs up the same way, then deletes the folders from
 AddOns. If a backup cannot be made, removal is aborted and nothing is deleted.
 SavedVariables in the live SavedVariables folder are left untouched.
 
+## Backups and restore
+
+The Backups view lists every dated directory under `<backupDir>/addons` and
+`<backupDir>/savedvars`, newest first, with a type badge, a locale-formatted
+date, the add-ons or file count inside, and Restore and Delete actions. "Back
+up now" (or `B`) takes a snapshot of the whole
+`<ESO server>/SavedVariables` folder — recursively — plus `AddOnSettings.txt`,
+into `<backupDir>/savedvars/<epoch-ms>/`. Its `manifest.json` records the
+server directory, a UTC timestamp, the add-ons whose declared
+`SavedVariables` / `SavedVariablesPerCharacter` variables map to `.lua` files
+in the snapshot, and an `unmappedFiles` list. Nothing is ever overwritten: a
+second snapshot in the same millisecond gets a numeric suffix, and files are
+copied to staging and renamed into place. The work runs on a worker thread,
+so a large SavedVariables folder never blocks the window.
+
+Restoring asks first and spells out which add-ons own the files, which of them
+are missing from AddOns, which missing ones can be reinstalled from mmoui,
+and that the game must be closed. It refuses outright with an in-window error
+while The Elder Scrolls Online is running. Before any file is replaced, the
+current SavedVariables are saved as a new `pre-restore` snapshot, so a restore
+can always be undone. The old folder is moved aside and the new one swapped in
+with a rollback on failure; missing add-ons are then handed to the normal
+install pipeline, including the dependency dialog. An add-on absent from the
+catalog is reported but its files are still restored. Add-on backups from
+updates and removals can be restored too: current versions are backed up
+first, then the saved folders are copied back into AddOns. Delete removes
+only the chosen dated directory and refuses paths outside `<backupDir>`.
+
 ### Build dependencies
 
 Qt 6 Core, Network, Concurrent, Qml, Quick, QuickControls2, DBus and Svg come
@@ -118,6 +146,8 @@ check the failed-refresh state with an unreachable server).
 | `Escape` | Cancel the dependency dialog (nothing is installed) |
 | `U` | Update the selected add-on (Installed) |
 | `Delete` | Ask before removing the selected add-on (Installed) |
+| `B` | Back up SavedVariables (Backups) |
+| `R` | Refresh the backup list (Backups) |
 | `A` | About this app |
 | `Escape` | Dismiss a dialog |
 

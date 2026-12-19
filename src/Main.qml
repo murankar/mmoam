@@ -24,6 +24,7 @@ ApplicationWindow {
                                    || win.dependencyDialogOpen
                                    || (win.section === 0 && browsePage.searchActive)
                                    || (win.section === 1 && (installedPage.searchActive || installedPage.dialogOpen))
+                                   || (win.section === 2 && backupsPage.dialogOpen)
     property int section: 0
     property bool firstRunDismissed: false
 
@@ -36,6 +37,7 @@ ApplicationWindow {
     onSectionChanged: {
         if (win.section === 0) browsePage.focusSearch()
         else if (win.section === 1) installedPage.focusSearch()
+        else if (win.section === 2) backupsPage.refresh()
         else {
             browsePage.releaseFocus()
             installedPage.releaseFocus()
@@ -67,6 +69,7 @@ ApplicationWindow {
     Shortcut { sequence: "3"; enabled: !win.typing; onActivated: win.section = 2 }
     Shortcut { sequence: "4"; enabled: !win.typing; onActivated: win.section = 3 }
     Shortcut { sequence: "5"; enabled: !win.typing; onActivated: win.section = 4 }
+    Shortcut { sequence: "B"; enabled: win.section === 2 && !win.typing && !backupManager.busy; onActivated: backupsPage.backUpNow() }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: aboutDialog.open() }
     Shortcut { sequence: "Space"; enabled: win.section === 0 && !win.typing; onActivated: browsePage.toggleCurrent() }
     Shortcut { sequence: "Space"; enabled: win.section === 1 && !win.typing; onActivated: installedPage.toggleUpdatesOnly() }
@@ -83,6 +86,7 @@ ApplicationWindow {
     }
     Shortcut { sequence: "Ctrl+R"; enabled: win.section === 0 || win.section === 1; onActivated: win.section === 1 ? installedPage.refresh() : browsePage.refresh() }
     Shortcut { sequence: "U"; enabled: win.section === 1 && !win.typing && !installer.running; onActivated: installedPage.updateCurrent() }
+    Shortcut { sequence: "R"; enabled: win.section === 2 && !win.typing && !backupManager.busy; onActivated: backupsPage.refresh() }
     Shortcut { sequence: "Delete"; enabled: win.section === 1 && !win.typing && !installer.running; onActivated: installedPage.confirmRemoval() }
     Shortcut {
         sequence: "Escape"
@@ -233,25 +237,17 @@ ApplicationWindow {
                         }
                     }
 
-                    // Backups.
+                    // Backups: SavedVariables snapshots and add-on backups.
                     Item {
-                        ColumnLayout {
+                        id: backupsPage
+                        property alias dialogOpen: backups.dialogOpen
+                        function refresh() { backups.refresh() }
+                        function backUpNow() { backups.backUpNow() }
+
+                        BackupsView {
+                            id: backups
                             anchors.fill: parent
-                            anchors.margins: 32
-                            spacing: 12
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("Backups")
-                                font.pixelSize: 28
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("Backup management is coming in the next milestone.")
-                                wrapMode: Text.Wrap
-                                color: theme.colors.muted || theme.foreground
-                            }
-                            Item { Layout.fillHeight: true }
+                            onOpenSettingsRequested: win.section = 3
                         }
                     }
 
@@ -696,6 +692,8 @@ ApplicationWindow {
                     { keys: "Return", action: qsTr("Install or update all add-ons") },
                     { keys: "U", action: qsTr("Update the selected add-on") },
                     { keys: "Delete", action: qsTr("Remove the selected add-on") },
+                    { keys: "B", action: qsTr("Back up SavedVariables") },
+                    { keys: "R", action: qsTr("Refresh backups") },
                     { keys: "Ctrl+R", action: qsTr("Refresh the catalog") },
                     { keys: "Ctrl+,", action: qsTr("Open Settings") },
                     { keys: "A", action: qsTr("About this app") },

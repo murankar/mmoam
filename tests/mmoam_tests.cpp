@@ -25,6 +25,7 @@
 
 #include "addonindex.h"
 #include "backend.h"
+#include "backupmanager.h"
 #include "dependencyresolver.h"
 #include "filepicker.h"
 #include "installer.h"
@@ -38,6 +39,11 @@ namespace {
 bool write(const QString &path, const QByteArray &contents) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+QByteArray content(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
 int lines(const QString &path) {
@@ -1122,6 +1128,7 @@ private slots:
         Installer installer(&index);
         installer.setAddonDir(addon);
         InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
         installed.setAddonDir(addon);
 
         QCOMPARE(installed.count(), 5);
@@ -1187,6 +1194,7 @@ private slots:
         installer.setAddonDir(addon);
         installer.setBackupDir(backups);
         InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
         installed.setBackupDir(backups);
         installed.setAddonDir(addon);
         QCOMPARE(installed.updatesAvailable(), 1);
@@ -1234,6 +1242,7 @@ private slots:
         installer.setAddonDir(addon);
         installer.setBackupDir(backups);
         InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
         installed.setBackupDir(backups);
         installed.setAddonDir(addon);
         QCOMPARE(installed.count(), 1);
@@ -1298,6 +1307,7 @@ private slots:
         installer.setAddonDir(addon);
         installer.setBackupDir(backups);
         InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
         installed.setBackupDir(backups);
         installed.setAddonDir(addon);
         QCOMPARE(installed.updatesAvailable(), 3);
@@ -1314,6 +1324,7 @@ private slots:
         engine.rootContext()->setContextProperty("addonIndex", &index);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -1410,6 +1421,7 @@ private slots:
         Installer installer(&index, dir.filePath("installer"));
         installer.setAddonDir(addon);
         InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
         installed.setAddonDir(addon);
 
         QQmlApplicationEngine engine;
@@ -1424,6 +1436,7 @@ private slots:
         engine.rootContext()->setContextProperty("addonIndex", &index);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -1564,6 +1577,7 @@ private slots:
         installer.setAddonDir(addon);
         installer.setBackupDir(dir.filePath("backups"));
         InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
         installed.setAddonDir(addon);
 
         QSignalSpy pending(&installer, &Installer::confirmationPendingChanged);
@@ -1610,6 +1624,7 @@ private slots:
         installer.setAddonDir(addon);
         installer.setBackupDir(dir.filePath("backups"));
         InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
         installed.setAddonDir(addon);
         installed.setBackupDir(dir.filePath("backups"));
 
@@ -1716,6 +1731,7 @@ private slots:
         installer.setAddonDir(addon);
         installer.setBackupDir(backups);
         InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
         installed.setBackupDir(backups);
         installed.setAddonDir(addon);
 
@@ -1731,6 +1747,7 @@ private slots:
         engine.rootContext()->setContextProperty("addonIndex", &index);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -1830,17 +1847,293 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
-    void windowLoadsAndGatesFirstRun() {
+    void savedVarsBackupCoversWholeTreeAndMapsAddons() {
+        QTemporaryDir home, target;
+        const QString server = home.filePath("ESO/live");
+        const QString addon = server + "/AddOns";
+        const QString vars = backup::savedVarsDir(server);
+        QVERIFY(QDir().mkpath(vars + "/Nested"));
+        QVERIFY(write(vars + "/MyAddon_Data.lua", "data"));
+        QVERIFY(write(vars + "/Other_Data.lua", "other"));
+        QVERIFY(write(vars + "/Orphan.lua", "orphan"));
+        QVERIFY(write(vars + "/Nested/deep.txt", "deep"));
+        QVERIFY(write(backup::addOnSettingsPath(server), "settings"));
+        QVERIFY(writeAddonManifest(addon, "MyAddon", "My Addon", "1.0",
+                                   "## SavedVariables: MyAddon_Data\n## SavedVariablesPerCharacter: MyAddon_Char\n"));
+        QVERIFY(writeAddonManifest(addon, "Other", "Other Addon", "1.0",
+                                   "## SavedVariables: Other_Data\n"));
+
+        const qint64 stamp = 1700000000123LL;
+        const backup::SavedVarsInfo info = backup::backupSavedVars(target.path(), server, addon, "manual", stamp);
+        QVERIFY2(info.ok, qPrintable(info.error));
+        QCOMPARE(info.fileCount, 4);
+        QVERIFY(QFileInfo::exists(info.dir + "/SavedVariables/Nested/deep.txt"));
+        QVERIFY(QFileInfo::exists(info.dir + "/AddOnSettings.txt"));
+
+        const QJsonObject record = readCatalog(info.dir + "/manifest.json");
+        QCOMPARE(record.value("type").toString(), QString("savedvars"));
+        QCOMPARE(record.value("label").toString(), QString("manual"));
+        QCOMPARE(record.value("serverDir").toString(), QDir::cleanPath(server));
+        QVERIFY(!record.value("timestamp").toString().isEmpty());
+        QCOMPARE(record.value("fileCount").toInt(), 4);
+        QStringList names;
+        for (const QJsonValue &value : record.value("addons").toArray())
+            names << value.toObject().value("title").toString();
+        names.sort();
+        QCOMPARE(names, QStringList({"My Addon", "Other Addon"}));
+        const QJsonArray unmapped = record.value("unmappedFiles").toArray();
+        QCOMPARE(unmapped.size(), 1);
+        QCOMPARE(unmapped.first().toString(), QString("Orphan.lua"));
+
+        // Collision suffix: the same millisecond never overwrites a snapshot.
+        const QString again = backup::savedVarsStampDir(target.path(), stamp);
+        QCOMPARE(QFileInfo(again).fileName(), QString("1700000000123-1"));
+        const backup::SavedVarsInfo second = backup::backupSavedVars(target.path(), server, addon, "manual", stamp);
+        QVERIFY2(second.ok, qPrintable(second.error));
+        QVERIFY(second.dir != info.dir);
+        QVERIFY(QFileInfo::exists(second.dir + "/SavedVariables/MyAddon_Data.lua"));
+    }
+
+    void savedVarsRestoreReplacesFilesAndMakesSafetyBackup() {
+        QTemporaryDir home, target, cache;
+        const QString server = home.filePath("ESO/live");
+        const QString addon = server + "/AddOns";
+        const QString vars = backup::savedVarsDir(server);
+        QVERIFY(QDir().mkpath(vars));
+        QVERIFY(write(vars + "/MyAddon_Data.lua", "new"));
+        QVERIFY(write(backup::addOnSettingsPath(server), "new settings"));
+        QVERIFY(writeAddonManifest(addon, "MyAddon", "My Addon", "1.0",
+                                   "## SavedVariables: MyAddon_Data\n"));
+        const backup::SavedVarsInfo info = backup::backupSavedVars(target.path(), server, addon,
+                                                                   "manual", 1700000001000LL);
+        QVERIFY2(info.ok, qPrintable(info.error));
+        QVERIFY(write(vars + "/MyAddon_Data.lua", "old"));
+        QVERIFY(write(backup::addOnSettingsPath(server), "old settings"));
+
+        AddonIndex index(cache.path());
+        BackupManager manager(&index);
+        manager.setAddonDir(addon);
+        manager.setBackupDir(target.path());
+        manager.setEsoRunningChecker([] { return false; });
+        const QVariantMap plan = manager.planFor(info.dir);
+        QCOMPARE(plan.value("kind").toString(), QString("savedvars"));
+        QCOMPARE(plan.value("addons").toList().size(), 1);
+        QCOMPARE(plan.value("missingCount").toInt(), 0);
+        QVERIFY(plan.value("willBackUpFirst").toBool());
+        const BackupManager::RestoreResult result = manager.runRestore(plan);
+        QVERIFY2(result.ok, qPrintable(result.error));
+        QCOMPARE(content(vars + "/MyAddon_Data.lua"), QByteArray("new"));
+        QCOMPARE(content(backup::addOnSettingsPath(server)), QByteArray("new settings"));
+
+        // A pre-restore snapshot was taken before anything was overwritten.
+        const QStringList stamps = QDir(target.filePath("savedvars"))
+                                       .entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QCOMPARE(stamps.size(), 2);
+        for (const QString &stamp : stamps) {
+            const QString dir = target.filePath("savedvars/" + stamp);
+            if (backup::readManifest(dir).value("label").toString() != QString("pre-restore"))
+                continue;
+            QCOMPARE(content(dir + "/SavedVariables/MyAddon_Data.lua"), QByteArray("old"));
+            QCOMPARE(content(dir + "/AddOnSettings.txt"), QByteArray("old settings"));
+            return;
+        }
+        QFAIL("no pre-restore backup was created");
+    }
+
+    void savedVarsRestoreRollsBackOnFailure() {
+        QTemporaryDir home, target;
+        const QString server = home.filePath("ESO/live");
+        const QString addon = server + "/AddOns";
+        const QString vars = backup::savedVarsDir(server);
+        QVERIFY(QDir().mkpath(vars));
+        QVERIFY(write(vars + "/Data.lua", "new"));
+        QVERIFY(write(backup::addOnSettingsPath(server), "new settings"));
+        const backup::SavedVarsInfo info = backup::backupSavedVars(target.path(), server, addon,
+                                                                   "manual", 1700000002000LL);
+        QVERIFY2(info.ok, qPrintable(info.error));
+        QVERIFY(write(vars + "/Data.lua", "old"));
+        QVERIFY(write(backup::addOnSettingsPath(server), "old settings"));
+
+        // The AddOnSettings swap fails after SavedVariables was replaced;
+        // a directory at the aside path makes QFile::rename fail.
+        const qint64 stamp = 1700000003000LL;
+        QVERIFY(QDir().mkpath(server + "/.mmoam-old-AddOnSettings.txt-" + QString::number(stamp)));
+        QString error;
+        QVERIFY(!backup::restoreSavedVars(info.dir, server, &error, stamp));
+        QCOMPARE(content(vars + "/Data.lua"), QByteArray("old"));
+        QCOMPARE(content(backup::addOnSettingsPath(server)), QByteArray("old settings"));
+        QVERIFY(!QFileInfo::exists(server + "/.mmoam-old-SavedVariables-" + QString::number(stamp)));
+        QStringList debris;
+        for (const QFileInfo &entry : QDir(server).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+            if (entry.fileName().startsWith(QStringLiteral(".mmoam-restore-")))
+                debris << entry.fileName();
+        QVERIFY(debris.isEmpty());
+    }
+
+    void restoreRefusesWhenEsoRunning() {
+        QTemporaryDir home, target, cache;
+        const QString server = home.filePath("ESO/live");
+        const QString addon = server + "/AddOns";
+        const QString vars = backup::savedVarsDir(server);
+        QVERIFY(QDir().mkpath(vars));
+        QVERIFY(write(vars + "/Data.lua", "new"));
+        const backup::SavedVarsInfo info = backup::backupSavedVars(target.path(), server, addon,
+                                                                   "manual", 1700000004000LL);
+        QVERIFY2(info.ok, qPrintable(info.error));
+        QVERIFY(write(vars + "/Data.lua", "old"));
+
+        AddonIndex index(cache.path());
+        BackupManager manager(&index);
+        manager.setAddonDir(addon);
+        manager.setBackupDir(target.path());
+        manager.setEsoRunningChecker([] { return true; });
+        QVERIFY(manager.planFor(info.dir).value("esoRunning").toBool());
+        QSignalSpy finished(&manager, &BackupManager::operationFinished);
+        manager.prepareRestore(info.dir);
+        manager.confirmRestore();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(!finished.first().at(0).toBool());
+        QVERIFY(manager.error().contains(QStringLiteral("Close The Elder Scrolls Online first")));
+        QCOMPARE(content(vars + "/Data.lua"), QByteArray("old"));
+        QCOMPARE(QDir(target.filePath("savedvars")).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 1);
+    }
+
+    void restoreRequestsReinstallAndWarnsForUnknownAddons() {
+        QTemporaryDir home, target, cache;
+        const QString server = home.filePath("ESO/live");
+        const QString addon = server + "/AddOns";
+        const QString vars = backup::savedVarsDir(server);
+        QVERIFY(QDir().mkpath(vars));
+        QVERIFY(write(vars + "/Present_Data.lua", "present"));
+        QVERIFY(write(vars + "/Catalog_Data.lua", "catalog"));
+        QVERIFY(write(vars + "/Unknown_Data.lua", "unknown"));
+        QVERIFY(writeAddonManifest(addon, "Present", "Present Addon", "1.0",
+                                   "## SavedVariables: Present_Data\n"));
+        QVERIFY(writeAddonManifest(addon, "MissingCat", "Catalog Missing", "1.0",
+                                   "## SavedVariables: Catalog_Data\n"));
+        QVERIFY(writeAddonManifest(addon, "UnknownCat", "Unknown Addon", "1.0",
+                                   "## SavedVariables: Unknown_Data\n"));
+        const backup::SavedVarsInfo info = backup::backupSavedVars(target.path(), server, addon,
+                                                                   "manual", 1700000005000LL);
+        QVERIFY2(info.ok, qPrintable(info.error));
+        // Two add-ons are gone from AddOns; only one has a catalog entry.
+        QVERIFY(QDir(addon).removeRecursively());
+        QVERIFY(writeAddonManifest(addon, "Present", "Present Addon", "1.0",
+                                   "## SavedVariables: Present_Data\n"));
+        writeFixture(cache.path());
+        QJsonArray entries = fixtureAddons();
+        entries << catalogEntry("5", "Catalog Missing", "MissingCat", "1.0");
+        writeIndexArray(cache.path(), entries);
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        QCOMPARE(index.count(), 4);
+        BackupManager manager(&index);
+        manager.setAddonDir(addon);
+        manager.setBackupDir(target.path());
+        manager.setEsoRunningChecker([] { return false; });
+        QStringList requested;
+        manager.setReinstallRequest([&requested](const QStringList &uids) { requested = uids; });
+        const QVariantMap plan = manager.planFor(info.dir);
+        QCOMPARE(plan.value("missingCount").toInt(), 2);
+        QVERIFY(plan.value("uids").toStringList().contains(QString("5")));
+        QVERIFY(plan.value("cannotReinstallNames").toString().contains(QString("Unknown Addon")));
+        QVERIFY(!plan.value("cannotReinstallNames").toString().contains(QString("Catalog Missing")));
+
+        QSignalSpy finished(&manager, &BackupManager::operationFinished);
+        manager.prepareRestore(info.dir);
+        manager.confirmRestore();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(finished.first().at(0).toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(requested.size() == 1, 2000);
+        QCOMPARE(requested.first(), QString("5"));
+        QVERIFY(QFileInfo::exists(vars + "/Unknown_Data.lua"));
+    }
+
+    void addonBackupRestoreRestoresFilesAndSavesCurrent() {
+        QTemporaryDir home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        const QString backups = home.filePath("backups");
+        QVERIFY(writeAddonManifest(addon, "SkyUI", "SkyUI", "1.0"));
+        QVERIFY(write(addon + "/SkyUI/old.txt", "current"));
+        const QString stamp = backups + "/addons/1700000006000";
+        QVERIFY(backup::writeManifest(stamp, "2", {"SkyUI"}, "remove", nullptr));
+        QVERIFY(QDir().mkpath(stamp + "/SkyUI"));
+        QVERIFY(write(stamp + "/SkyUI/old.txt", "from backup"));
+        QVERIFY(write(stamp + "/SkyUI/new.txt", "added"));
+
+        QString error;
+        QVERIFY2(backup::restoreAddonBackup(stamp, backups, addon, &error), qPrintable(error));
+        QCOMPARE(content(addon + "/SkyUI/old.txt"), QByteArray("from backup"));
+        QVERIFY(QFileInfo::exists(addon + "/SkyUI/new.txt"));
+        const QStringList stamps = QDir(backups + "/addons").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QCOMPARE(stamps.size(), 2);
+        for (const QString &dir : stamps) {
+            const QJsonObject record = backup::readManifest(backups + "/addons/" + dir);
+            if (record.value("type").toString() != QString("restore"))
+                continue;
+            QCOMPARE(content(backups + "/addons/" + dir + "/SkyUI/old.txt"), QByteArray("current"));
+            return;
+        }
+        QFAIL("current version was not backed up before restoring");
+    }
+
+    void backupsListSortsParsesAndDeletesSafely() {
+        QTemporaryDir home;
+        const QString backups = home.filePath("backups");
+        const QString oldStamp = backups + "/addons/1700000007000";
+        const QString newStamp = backups + "/savedvars/1700000009000";
+        const QString unknownStamp = backups + "/savedvars/1700000008000";
+        QVERIFY(backup::writeManifest(oldStamp, "2", {"SkyUI"}, "remove", nullptr));
+        QVERIFY(backup::writeManifest(newStamp, "", {}, "savedvars", nullptr));
+        QVERIFY(QDir().mkpath(unknownStamp));
+        QVERIFY(QDir().mkpath(home.filePath("keep")));
+        QVERIFY(write(home.filePath("keep/important.txt"), "keep"));
+
+        AddonIndex index(home.filePath("cache"));
+        BackupManager manager(&index);
+        manager.setBackupDir(backups);
+        manager.refresh();
+        const QVariantList rows = manager.backups();
+        QCOMPARE(rows.size(), 3);
+        QCOMPARE(rows.first().toMap().value("timestamp").toLongLong(), 1700000009000LL);
+        QCOMPARE(rows.at(1).toMap().value("kind").toString(), QString("unknown"));
+        QCOMPARE(rows.last().toMap().value("kind").toString(), QString("remove"));
+        QVERIFY(!manager.deleteBackup(backups + "/../keep"));
+        QVERIFY(manager.error().contains(QStringLiteral("Could not delete")));
+        QVERIFY(QFileInfo::exists(home.filePath("keep/important.txt")));
+        QVERIFY(!manager.deleteBackup(backups + "/savedvars/../../keep"));
+        QVERIFY(!manager.deleteBackup(backups));
+        QVERIFY2(manager.deleteBackup(newStamp), qPrintable(manager.error()));
+        QVERIFY(!QFileInfo::exists(newStamp));
+        QCOMPARE(manager.backups().size(), 2);
+    }
+
+    void backupsViewRendersEmptyAndPopulatedAndConfirms() {
         QTemporaryDir dir;
-        Translator translator(dir.path() + "/language");
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        const QString backups = dir.filePath("backups");
+        const QString vars = backup::savedVarsDir(dir.filePath("ESO/live"));
+        QVERIFY(QDir().mkpath(vars));
+        QVERIFY(write(vars + "/MyAddon_Data.lua", "new"));
+        QVERIFY(writeAddonManifest(addon, "MyAddon", "My Addon", "1.0",
+                                   "## SavedVariables: MyAddon_Data\n"));
+
+        Translator translator(dir.filePath("language"));
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend(dir.path() + "/config", dir.path() + "/home");
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
         FakePicker picker;
         backend.setFilePicker(&picker);
-        AddonIndex index(dir.filePath("cache"));
+        AddonIndex index(cache);
         Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
         InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        backupMgr.setAddonDir(addon);
+        backupMgr.setBackupDir(backups);
+        backupMgr.setEsoRunningChecker([] { return false; });
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -1854,6 +2147,95 @@ private slots:
         engine.rootContext()->setContextProperty("addonIndex", &index);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *browse = item(window->contentItem(), "browseView");
+        QVERIFY(browse);
+        QVERIFY(QMetaObject::invokeMethod(browse, "releaseFocus"));
+        QTest::keyClick(window, '3');
+        QCOMPARE(window->property("section").toInt(), 2);
+        auto *list = item(window->contentItem(), "backupsList");
+        QVERIFY(list);
+        QCOMPARE(list->property("count").toInt(), 0);
+        auto *empty = item(window->contentItem(), "backupsEmpty");
+        QVERIFY(empty);
+        QVERIFY(empty->property("visible").toBool());
+
+        auto *now = item(window->contentItem(), "backUpNowButton");
+        QVERIFY(now);
+        QVERIFY(QMetaObject::invokeMethod(now, "clicked"));
+        QTRY_VERIFY_WITH_TIMEOUT(backupMgr.backups().size() == 1, 5000);
+        QCOMPARE(list->property("count").toInt(), 1);
+        auto *summary = item(window->contentItem(), "backupsSummary");
+        QVERIFY(summary);
+        QVERIFY(summary->property("text").toString().contains(QStringLiteral("1 backups")));
+
+        auto *restore = item(window->contentItem(), "restoreBackupButton");
+        QVERIFY(restore);
+        QVERIFY(QMetaObject::invokeMethod(restore, "clicked"));
+        auto *dialog = window->findChild<QObject *>("restoreConfirmDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *intro = window->findChild<QObject *>("restoreIntro");
+        QVERIFY(intro);
+        QVERIFY(intro->property("text").toString().contains(QStringLiteral("Restore the backup from")));
+        auto *safety = window->findChild<QObject *>("restoreSafety");
+        QVERIFY(safety);
+        QVERIFY(safety->property("visible").toBool());
+        auto *primary = window->findChild<QObject *>("restoreConfirmButton");
+        QVERIFY(primary);
+        QVERIFY(QMetaObject::invokeMethod(primary, "clicked"));
+        QTRY_VERIFY_WITH_TIMEOUT(backupMgr.backups().size() == 2, 5000);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(content(vars + "/MyAddon_Data.lua"), QByteArray("new"));
+
+        auto *remove = item(window->contentItem(), "deleteBackupButton");
+        QVERIFY(remove);
+        QVERIFY(QMetaObject::invokeMethod(remove, "clicked"));
+        auto *removeDialog = window->findChild<QObject *>("deleteBackupDialog");
+        QVERIFY(removeDialog);
+        QTRY_VERIFY(removeDialog->property("opened").toBool());
+        auto *confirm = window->findChild<QObject *>("deleteConfirmButton");
+        QVERIFY(confirm);
+        QVERIFY(QMetaObject::invokeMethod(confirm, "clicked"));
+        QTRY_VERIFY(!removeDialog->property("visible").toBool());
+        QCOMPARE(backupMgr.backups().size(), 1);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void windowLoadsAndGatesFirstRun() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/config", dir.path() + "/home");
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(dir.filePath("cache"));
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());

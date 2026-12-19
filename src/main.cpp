@@ -12,6 +12,7 @@
 #include <QUrl>
 
 #include "addonindex.h"
+#include "backupmanager.h"
 #include "backend.h"
 #include "installer.h"
 #include "installedmodel.h"
@@ -42,19 +43,33 @@ int main(int argc, char *argv[]) {
     AddonIndex addonIndex;
     Installer installer(&addonIndex);
     InstalledModel installed(&addonIndex, &installer);
+    BackupManager backups(&addonIndex);
     // Add-ons are installed into the folder kept in settings; connect before
     // the window opens so startup detection and later saves agree.
     installer.setAddonDir(backend.addonDir());
     installer.setBackupDir(backend.backupDir());
     installed.setBackupDir(backend.backupDir());
     installed.setAddonDir(backend.addonDir());
+    backups.setAddonDir(backend.addonDir());
+    backups.setBackupDir(backend.backupDir());
+    // Restoring a SavedVariables backup reinstalls missing add-ons through
+    // the same pipeline (and the same dependency dialog) as a normal install.
+    backups.setReinstallRequest([&installer](const QStringList &uids) {
+        QVariantList values;
+        for (const QString &uid : uids)
+            values << uid;
+        installer.install(values);
+    });
     QObject::connect(&backend, &Backend::addonDirChanged, &installer, [&] {
         installer.setAddonDir(backend.addonDir());
         installed.setAddonDir(backend.addonDir());
+        backups.setAddonDir(backend.addonDir());
     });
     QObject::connect(&backend, &Backend::backupDirChanged, &installer, [&] {
         installer.setBackupDir(backend.backupDir());
         installed.setBackupDir(backend.backupDir());
+        backups.setBackupDir(backend.backupDir());
+        backups.refresh();
     });
     // A catalog refresh changes the available versions. No update is ever
     // started from this callback; installs and updates trigger their own
@@ -72,6 +87,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("addonIndex", &addonIndex);
     engine.rootContext()->setContextProperty("installer", &installer);
     engine.rootContext()->setContextProperty("installedModel", &installed);
+    engine.rootContext()->setContextProperty("backupManager", &backups);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -97,6 +113,12 @@ int main(int argc, char *argv[]) {
         }
         if (qEnvironmentVariableIsSet("OMARCHY_LOOK_DEPENDENCIES"))
             installer.showDependencyPreview();
+        if (auto *view = engine.rootObjects().constFirst()->findChild<QObject *>("backupsView")) {
+            if (qEnvironmentVariableIsSet("OMARCHY_LOOK_RESTORE"))
+                QMetaObject::invokeMethod(view, "showRestoreDialog");
+            if (qEnvironmentVariableIsSet("OMARCHY_LOOK_DELETE"))
+                QMetaObject::invokeMethod(view, "showDeleteDialog");
+        }
         const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
         for (int i = 0; i < keys.size(); ++i) {
             QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
