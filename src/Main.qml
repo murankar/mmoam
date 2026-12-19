@@ -781,10 +781,10 @@ ApplicationWindow {
         }
 
         property var deps: installer.pendingDependencies
-        readonly property var installedDeps: deps.filter(function (dep) { return dep.state === "satisfied" })
-        readonly property var toAddDeps: deps.filter(function (dep) {
-            return dep.state === "missing" || dep.state === "outdated"
+        readonly property var installedDeps: deps.filter(function (dep) {
+            return dep.state === "satisfied" || dep.state === "outdated"
         })
+        readonly property var toAddDeps: deps.filter(function (dep) { return dep.state === "missing" })
         readonly property var unresolvedDeps: deps.filter(function (dep) { return dep.state === "unresolved" })
 
         onOpened: dependencyArea.forceActiveFocus()

@@ -469,7 +469,10 @@ void Installer::collectDependencies() {
         const QString nameKey = depKey(map);
         if (nameKey.isEmpty())
             continue;
-        if (dep.state == QStringLiteral("missing") || dep.state == QStringLiteral("outdated")) {
+        // An installed dependency is resolved regardless of version scheme:
+        // cross-scheme constraints (e.g. "2.0 r43" vs ">=41") can read as
+        // "outdated", but the library is present and must not be re-queued.
+        if (dep.state == QStringLiteral("missing")) {
             m_toAdd.insert(nameKey, map);
             const QString uid = dep.uid;
             if (uid.isEmpty() || m_staged.contains(uid))
@@ -494,7 +497,7 @@ void Installer::collectDependencies() {
             item.insert("error", QString());
             item.insert("progress", 0);
             item.insert("dependency", true);
-            item.insert("update", dep.state == QStringLiteral("outdated"));
+            item.insert("update", false);
             m_items << item;
             queuedMore = true;
         } else if (dep.state == QStringLiteral("unresolved")) {
@@ -530,11 +533,14 @@ void Installer::finishStaging() {
     QVariantList all;
     for (auto it = m_toAdd.cbegin(); it != m_toAdd.cend(); ++it)
         all << it.value();
-    // Satisfied dependencies are only worth showing when there is something
-    // to decide; they are the "already installed" rows in the dialog.
+    // Installed dependencies are only worth showing when there is something
+    // to decide; satisfied and installed-but-older ("outdated") rows are the
+    // "already installed" rows in the dialog.
     for (const QVariant &entry : m_resolver.dependencies()) {
         const QVariantMap map = entry.toMap();
-        if (map.value("state").toString() == QStringLiteral("satisfied") && !m_toAdd.contains(depKey(map)))
+        const QString state = map.value("state").toString();
+        if ((state == QStringLiteral("satisfied") || state == QStringLiteral("outdated"))
+            && !m_toAdd.contains(depKey(map)))
             all << map;
     }
     for (auto it = m_unresolved.cbegin(); it != m_unresolved.cend(); ++it)

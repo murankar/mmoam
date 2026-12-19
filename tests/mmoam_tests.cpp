@@ -6511,6 +6511,146 @@ end
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void installedOutdatedDependenciesBySchemeAreNotQueued() {
+        struct Case {
+            QString folder;
+            QString version;
+            QString requirement;
+            QString uid;
+            QString name;
+        };
+        const QList<Case> cases{
+            {"LibAddonMenu-2.0", "2.0 r43", "LibAddonMenu-2.0>=41", "2", "LibAddonMenu"},
+            {"LibDebugLogger", "2.6.1", "LibDebugLogger>=268", "11", "LibDebugLogger"},
+        };
+        for (const Case &c : cases) {
+            QTemporaryDir dir;
+            const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+            QVERIFY(QDir().mkpath(addon));
+            QJsonArray catalog = dependencyCatalog();
+            if (c.uid == QStringLiteral("11"))
+                catalog.append(catalogEntry("11", "LibDebugLogger", "LibDebugLogger", "2.6.1"));
+            writeIndexArray(cache, catalog);
+            QVERIFY(writeAddonManifest(addon, c.folder, c.name, c.version));
+
+            FixtureServer server;
+            QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+            const QByteArray zip = zipWithManifest(
+                "Base", "## Title: Base\n## Version: 1.0\n## DependsOn: " + c.requirement + "\n");
+            QVERIFY(!zip.isEmpty());
+            const QString url = server.baseUrl() + "/downloads/1.zip";
+            server.routes.insert("/downloads/1.zip", zip);
+            writeDetails(cache, "1", QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex(), url, {"Base"});
+
+            AddonIndex index(cache, server.baseUrl());
+            Installer installer(&index, dir.filePath("installer"));
+            installer.setAddonDir(addon);
+            installer.setBackupDir(dir.filePath("backups"));
+            QSignalSpy finished(&installer, &Installer::finished);
+            installer.install({"1"});
+            QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+            QVERIFY2(finished.first().at(0).toBool(), qPrintable(c.folder));
+            QVERIFY(!installer.confirmationPending());
+
+            // Only the dependent was staged; the installed library was neither
+            // queued nor downloaded again.
+            QCOMPARE(installer.items().size(), 1);
+            QVERIFY(installer.items().first().toMap().value("uid").toString() != c.uid);
+            QVERIFY(!server.hits.contains("/downloads/" + c.uid + ".zip"));
+            QVERIFY(QFileInfo::exists(addon + "/Base/marker.txt"));
+            QVERIFY(!QFileInfo::exists(addon + "/" + c.folder + "/marker.txt"));
+            const Manifest kept = manifest::parse(addon + "/" + c.folder + "/" + c.folder + ".txt", c.folder);
+            QVERIFY(kept.valid);
+            QCOMPARE(kept.version, c.version);
+            // It still reaches the dialog as an already-installed row.
+            const QVariantMap row = depRow(installer.pendingDependencies(), c.folder);
+            QCOMPARE(row.value("state").toString(), QString("outdated"));
+        }
+    }
+
+    void qmlDependencyDialogListsOutdatedDependencyAsInstalled() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(addon));
+        writeIndexArray(cache, dependencyCatalog());
+        QVERIFY(writeAddonManifest(addon, "LibAddonMenu-2.0", "LibAddonMenu", "2.0 r43"));
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        writeDepDownloads(server, cache);
+        // Extra needs one missing library and one installed library whose
+        // version scheme reads as older than the constraint.
+        const QByteArray extra = zipWithManifest(
+            "Extra", "## Title: Extra\n## Version: 1.0\n## DependsOn: LibB2, LibAddonMenu-2.0>=41\n");
+        QVERIFY(!extra.isEmpty());
+        server.routes.insert("/downloads/8.zip", extra);
+        writeDetails(cache, "8", QCryptographicHash::hash(extra, QCryptographicHash::Md5).toHex(),
+                     server.baseUrl() + "/downloads/8.zip", {"Extra"});
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, server.baseUrl());
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        installed.setBackupDir(backups);
+        installed.setAddonDir(addon);
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"8"});
+        QTRY_VERIFY_WITH_TIMEOUT(installer.confirmationPending(), 5000);
+        auto *dialog = window->findChild<QObject *>("dependencyDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+
+        const QVariantList installedDeps = dialog->property("installedDeps").toList();
+        const QVariantList toAddDeps = dialog->property("toAddDeps").toList();
+        const QVariantMap outdated = depRow(installedDeps, "LibAddonMenu-2.0");
+        QCOMPARE(outdated.value("state").toString(), QString("outdated"));
+        QVERIFY(depRow(toAddDeps, "LibAddonMenu-2.0").isEmpty());
+        QCOMPARE(depRow(toAddDeps, "LibB2").value("state").toString(), QString("missing"));
+        QVERIFY(window->findChild<QObject *>("dependencyInstalledHeading")->property("visible").toBool());
+        QVERIFY(window->findChild<QObject *>("dependencyToAddHeading")->property("visible").toBool());
+
+        QVERIFY(QMetaObject::invokeMethod(&installer, "cancelConfirmation"));
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
 };
 
 
