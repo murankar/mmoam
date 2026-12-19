@@ -6849,6 +6849,170 @@ end
                  (QStringList{QStringLiteral("SV_Char One"), QStringLiteral("SV_Char Two")}));
     }
 
+    void bundledLibrarySatisfiesInstalledDependencyWithoutBecomingARow() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(writeAddonManifest(addon, "CombatMetrics", "CombatMetrics", "1.0",
+                                   "## DependsOn: CombatMetricsFightData>=22\n"));
+        const QString libDir = addon + "/CombatMetrics/CombatMetricsFightData";
+        QVERIFY(QDir().mkpath(libDir));
+        QVERIFY(write(libDir + "/CombatMetricsFightData.txt",
+                      "## Title: CombatMetricsFightData\n## Version: 22.5\n## IsLibrary: true\n"));
+        QVERIFY(QDir().mkpath(addon + "/HarvestMapData"));
+        writeIndexArray(cache.path(), QJsonArray{
+            catalogEntry("100", "CombatMetrics", "CombatMetrics", "1.0"),
+            catalogEntry("200", "CombatMetricsFightData", "CombatMetricsFightData", "22.5")});
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        Installer installer(&index);
+        installer.setAddonDir(addon);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+
+        // Only the top-level folders are rows; the bundled library is not.
+        QCOMPARE(installed.count(), 2);
+        QVERIFY(installedRow(installed, "200").isEmpty());
+        const QVariantMap parent = installedRow(installed, "100");
+        QVERIFY(!parent.isEmpty());
+        QVERIFY(parent.value("missingDependencies").toStringList().isEmpty());
+        QVERIFY(parent.value("missingDependencyDetails").toList().isEmpty());
+        QCOMPARE(installed.missingDependenciesCount(), 0);
+    }
+
+    void bundledLibrarySatisfiesInstallerDependency() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        QVERIFY(QDir().mkpath(addon));
+        QVERIFY(QDir().mkpath(cache));
+        writeIndexArray(cache, QJsonArray{
+            catalogEntry("1", "Base", "Base", "1.0"),
+            catalogEntry("200", "CombatMetricsFightData", "CombatMetricsFightData", "22.5")});
+        QVERIFY(writeAddonManifest(addon, "CombatMetrics", "CombatMetrics", "1.0",
+                                   "## DependsOn: CombatMetricsFightData>=22\n"));
+        const QString libDir = addon + "/CombatMetrics/CombatMetricsFightData";
+        QVERIFY(QDir().mkpath(libDir));
+        QVERIFY(write(libDir + "/CombatMetricsFightData.txt",
+                      "## Title: CombatMetricsFightData\n## Version: 22.5\n## IsLibrary: true\n"));
+
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QByteArray zip = zipWithManifest(
+            "Base", "## Title: Base\n## Version: 1.0\n## DependsOn: CombatMetricsFightData>=22\n");
+        QVERIFY(!zip.isEmpty());
+        const QString url = server.baseUrl() + "/downloads/1.zip";
+        server.routes.insert("/downloads/1.zip", zip);
+        writeDetails(cache, "1", QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex(),
+                     url, {"Base"});
+
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(dir.filePath("backups"));
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(finished.first().at(0).toBool());
+        QVERIFY(!installer.confirmationPending());
+        QCOMPARE(installer.items().size(), 1);
+        QVERIFY(installer.items().first().toMap().value("uid").toString() != QString("200"));
+        QVERIFY(!server.hits.contains("/downloads/200.zip"));
+        QVERIFY(QFileInfo::exists(addon + "/Base/marker.txt"));
+        const QVariantMap dep = depRow(installer.pendingDependencies(), "CombatMetricsFightData");
+        QCOMPARE(dep.value("state").toString(), QString("satisfied"));
+    }
+
+    void invalidManifestDistinguishesMissingManifestFromMalformed() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(QDir().mkpath(addon + "/HarvestMapData"));
+        QVERIFY(write(addon + "/HarvestMapData/README.txt", "data only"));
+        QVERIFY(QDir().mkpath(addon + "/BrokenAddon"));
+        QVERIFY(write(addon + "/BrokenAddon/BrokenAddon.txt", "## NotARealField: value\nplain text\n"));
+        writeIndexArray(cache.path(), QJsonArray{});
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        Installer installer(&index);
+        installer.setAddonDir(addon);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+
+        const QVariantMap harvest = installedRow(installed, "HarvestMapData");
+        QVERIFY(!harvest.isEmpty());
+        QVERIFY(harvest.value("invalid").toBool());
+        QVERIFY(!harvest.value("hasManifest").toBool());
+        const QVariantMap broken = installedRow(installed, "BrokenAddon");
+        QVERIFY(!broken.isEmpty());
+        QVERIFY(broken.value("invalid").toBool());
+        QVERIFY(broken.value("hasManifest").toBool());
+    }
+
+    void installedViewShowsNoManifestForDataFolder() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(addon + "/HarvestMapData"));
+        QVERIFY(write(addon + "/HarvestMapData/README.txt", "data only"));
+        QVERIFY(QDir().mkpath(addon + "/BrokenAddon"));
+        QVERIFY(write(addon + "/BrokenAddon/BrokenAddon.txt", "## NotARealField: value\nplain text\n"));
+        writeIndexArray(cache, QJsonArray{});
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        installed.setBackupDir(backups);
+        installed.setAddonDir(addon);
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto *browse = item(window->contentItem(), "browseView");
+        QVERIFY(browse);
+        QVERIFY(QMetaObject::invokeMethod(browse, "releaseFocus"));
+        QTest::keyClick(window, '2');
+        QCOMPARE(window->property("section").toInt(), 1);
+
+        auto *noManifest = visibleItem(window->contentItem(), "noManifestLabel");
+        QVERIFY(noManifest);
+        QCOMPARE(noManifest->property("text").toString(), QStringLiteral("No manifest"));
+        auto *invalid = visibleItem(window->contentItem(), "invalidManifestLabel");
+        QVERIFY(invalid);
+        QCOMPARE(invalid->property("text").toString(), QStringLiteral("Invalid manifest"));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
     void installedSpaceSeparatedDependsOnResolvesAllFolders() {
         QTemporaryDir cache, home;
         const QString addon = home.filePath("ESO/live/AddOns");

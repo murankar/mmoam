@@ -481,7 +481,15 @@ Item {
                                 font.pixelSize: 12
                             }
                             Label {
-                                visible: row.modelData.invalid
+                                objectName: "noManifestLabel"
+                                visible: row.modelData.invalid && !row.modelData.hasManifest
+                                text: qsTr("No manifest")
+                                color: theme.colors.muted || theme.foreground
+                                font.pixelSize: 12
+                            }
+                            Label {
+                                objectName: "invalidManifestLabel"
+                                visible: row.modelData.invalid && row.modelData.hasManifest
                                 text: qsTr("Invalid manifest")
                                 color: theme.colors.red || theme.foreground
                                 font.pixelSize: 12

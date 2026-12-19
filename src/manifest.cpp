@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
 
 namespace manifest {
 namespace {
@@ -210,6 +211,35 @@ Manifest parse(const QString &path, const QString &folder) {
     return result;
 }
 
+namespace {
+
+// The .txt manifest is canonical, then .addon; the .xml fallback covers older
+// add-ons whose manifest is XML, while many add-ons ship a UI layout file
+// named <folder>.xml beside their real <folder>.addon.
+Manifest scanFolder(const QFileInfo &info) {
+    const QString name = info.fileName();
+    Manifest entry;
+    entry.folder = name;
+    bool parsedAny = false;
+    for (const QString &suffix : {QStringLiteral(".txt"), QStringLiteral(".addon"), QStringLiteral(".xml")}) {
+        const QString candidate = info.absoluteFilePath() + QLatin1Char('/') + name + suffix;
+        if (!QFileInfo::exists(candidate))
+            continue;
+        const Manifest parsed = parse(candidate, name);
+        if (!parsedAny) {
+            entry = parsed;
+            parsedAny = true;
+        }
+        if (parsed.valid) {
+            entry = parsed;
+            break;
+        }
+    }
+    return entry;
+}
+
+} // namespace
+
 QList<Manifest> scan(const QString &addonDir) {
     QList<Manifest> found;
     if (addonDir.isEmpty())
@@ -223,28 +253,54 @@ QList<Manifest> scan(const QString &addonDir) {
         const QString name = info.fileName();
         if (name.startsWith(QLatin1Char('.')))
             continue; // Dot dirs, .mmoam-stage-* and .mmoam-old-* are ours.
+        found << scanFolder(info);
+    }
+    return found;
+}
 
-        // The .txt manifest is canonical, then .addon; the .xml fallback
-        // covers older add-ons whose manifest is XML, while many add-ons ship
-        // a UI layout file named <folder>.xml beside their real <folder>.addon.
-        Manifest entry;
-        entry.folder = name;
-        bool parsedAny = false;
-        for (const QString &suffix : {QStringLiteral(".txt"), QStringLiteral(".addon"), QStringLiteral(".xml")}) {
-            const QString candidate = info.absoluteFilePath() + QLatin1Char('/') + name + suffix;
-            if (!QFileInfo::exists(candidate))
-                continue;
-            const Manifest parsed = parse(candidate, name);
-            if (!parsedAny) {
-                entry = parsed;
-                parsedAny = true;
-            }
-            if (parsed.valid) {
-                entry = parsed;
+QList<Manifest> scanBundledLibraries(const QString &addonDir) {
+    QList<Manifest> found;
+    if (addonDir.isEmpty())
+        return found;
+    QDir dir(addonDir);
+    if (!dir.isReadable())
+        return found;
+
+    const QFileInfoList folders = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    QSet<QString> topNames;
+    QList<QPair<QString, int>> pending;
+    for (const QFileInfo &info : folders) {
+        if (info.fileName().startsWith(QLatin1Char('.')))
+            continue;
+        topNames.insert(info.fileName().toCaseFolded());
+        pending << qMakePair(info.absoluteFilePath(), 0);
+    }
+
+    // Two levels cover <addon>/<lib>/<lib>.<suffix> and
+    // <addon>/libs/<lib>/<lib>.<suffix>. The cap keeps a huge AddOns tree from
+    // turning every refresh into an unbounded walk.
+    constexpr int kMaxFolders = 512;
+    int visited = 0;
+    while (!pending.isEmpty() && visited < kMaxFolders) {
+        const QPair<QString, int> current = pending.takeFirst();
+        if (current.second >= 2)
+            continue;
+        const QFileInfoList children = QDir(current.first).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for (const QFileInfo &child : children) {
+            if (visited >= kMaxFolders)
                 break;
-            }
+            ++visited;
+            const QString name = child.fileName();
+            if (name.startsWith(QLatin1Char('.')))
+                continue;
+            if (topNames.contains(name.toCaseFolded()))
+                continue;
+            const Manifest entry = scanFolder(child);
+            if (!entry.manifestPath.isEmpty())
+                found << entry;
+            if (current.second + 1 < 2)
+                pending << qMakePair(child.absoluteFilePath(), current.second + 1);
         }
-        found << entry;
     }
     return found;
 }

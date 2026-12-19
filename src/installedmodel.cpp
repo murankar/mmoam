@@ -85,6 +85,7 @@ struct Group {
     QStringList savedVariables;
     QStringList savedVariablesPerCharacter;
     bool anyValid = false;
+    bool hasManifest = false;
     bool isLibrary = false;
 };
 
@@ -236,6 +237,18 @@ void InstalledModel::refresh() {
         if (!titleKey.isEmpty())
             installedNames.insert(titleKey);
     }
+    // Bundled libraries satisfy dependencies but never become rows of their
+    // own; their folder and title names still suppress the missing badge.
+    for (const Manifest &entry : manifest::scanBundledLibraries(m_addonDir)) {
+        const dependencies::AddonInfo info = dependencies::fromManifest(entry);
+        installedInfos << info;
+        const QString folderKey = entry.folder.trimmed().toCaseFolded();
+        if (!folderKey.isEmpty())
+            installedNames.insert(folderKey);
+        const QString titleKey = info.name.trimmed().toCaseFolded();
+        if (!titleKey.isEmpty())
+            installedNames.insert(titleKey);
+    }
 
     if (m_index)
         loadAppliedUpdates();
@@ -282,6 +295,8 @@ void InstalledModel::refresh() {
         Group &group = groups[at];
         if (!group.folders.contains(item.folder, Qt::CaseInsensitive))
             group.folders << item.folder;
+        if (!item.manifestPath.isEmpty())
+            group.hasManifest = true;
         if (item.valid) {
             group.anyValid = true;
             group.isLibrary = group.isLibrary || item.isLibrary;
@@ -344,6 +359,7 @@ void InstalledModel::refresh() {
         row.insert(QStringLiteral("missingDependencyDetails"), missingDetails);
         row.insert(QStringLiteral("unknown"), group.uid.isEmpty());
         row.insert(QStringLiteral("invalid"), !group.anyValid);
+        row.insert(QStringLiteral("hasManifest"), group.hasManifest);
 
         const QVariantMap catalog = m_index ? m_index->addonFor(group.uid) : QVariantMap();
         const QString available = group.uid.isEmpty() ? QString() : catalog.value("version").toString();

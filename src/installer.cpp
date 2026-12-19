@@ -453,14 +453,20 @@ void Installer::extractionFinished() {
 
 void Installer::collectDependencies() {
     QList<dependencies::AddonInfo> stagedInfos, availableInfos;
+    QList<dependencies::AddonInfo> bundledInfos;
     for (const Staged &staged : m_staged) {
         const QList<Manifest> manifests = manifest::scan(staged.dir->path());
         for (const Manifest &entry : manifests)
             stagedInfos << dependencies::fromManifest(entry, staged.uid);
+        for (const Manifest &entry : manifest::scanBundledLibraries(staged.dir->path()))
+            bundledInfos << dependencies::fromManifest(entry);
     }
     for (const Manifest &entry : manifest::scan(m_addonDir))
         availableInfos << dependencies::fromManifest(entry);
+    for (const Manifest &entry : manifest::scanBundledLibraries(m_addonDir))
+        bundledInfos << dependencies::fromManifest(entry);
     availableInfos << stagedInfos;
+    availableInfos << bundledInfos;
 
     const QList<dependencies::Dependency> found = m_resolver.resolveTyped(stagedInfos, availableInfos);
     bool queuedMore = false;

@@ -39,6 +39,13 @@ Manifest parse(const QString &path, const QString &folder);
 // (valid == false). Staging and old-folder debris are skipped.
 QList<Manifest> scan(const QString &addonDir);
 
+// Libraries bundled inside a top-level add-on folder, e.g.
+// <addon>/<lib>/<lib>.txt or <addon>/libs/<lib>/<lib>.txt. Only subfolders
+// whose own manifest matches their folder name are returned; hidden folders
+// and names already represented at top level are skipped. Used for dependency
+// resolution only, never for Installed rows.
+QList<Manifest> scanBundledLibraries(const QString &addonDir);
+
 // mmoui's UIVersion is the source's canonical version. Compare exactly after
 // trimming, then fall back to a numeric/semver-ish token comparison so
 // "2.0" and "2.00" are the same release while "2.0 r43" is a different one.
