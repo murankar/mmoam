@@ -115,6 +115,7 @@
   "Missing dependency: %1": "Missing dependency: %1",
   "Needed by %1": "Needed by %1",
   "No catalog entry is available for: %1.": "No catalog entry is available for: %1.",
+  "The add-on catalog is still loading. Try again in a moment.": "The add-on catalog is still loading. Try again in a moment.",
   "All dependencies are already installed.": "All dependencies are already installed.",
   "Not found in the catalog": "Not found in the catalog",
   "The staged add-on was lost.": "The staged add-on was lost.",

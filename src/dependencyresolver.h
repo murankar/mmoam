@@ -51,6 +51,10 @@ AddonInfo fromMap(const QVariantMap &map);
 QList<Dependency> resolve(const QList<AddonInfo> &candidates, const QList<AddonInfo> &available,
                           const AddonIndex *index);
 
+// The catalog UID for a dependency name, preferring a UIDir match over UIName;
+// empty when the index is null/empty or the name is unknown.
+QString catalogUidFor(const AddonIndex *index, const QString &name);
+
 QList<Dependency> missingFor(const AddonInfo &addon, const QList<AddonInfo> &installed, const AddonIndex *index);
 
 } // namespace dependencies

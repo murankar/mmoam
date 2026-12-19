@@ -143,18 +143,26 @@ QList<Manifest> scan(const QString &addonDir) {
         if (name.startsWith(QLatin1Char('.')))
             continue; // Dot dirs, .mmoam-stage-* and .mmoam-old-* are ours.
 
-        QString path;
-        for (const QString &suffix : {QStringLiteral(".txt"), QStringLiteral(".xml"), QStringLiteral(".addon")}) {
-            const QString candidate = info.absoluteFilePath() + QLatin1Char('/') + name + suffix;
-            if (QFileInfo::exists(candidate)) {
-                path = candidate;
-                break; // The .txt file is canonical when several exist.
-            }
-        }
+        // The .txt manifest is canonical, then .addon; the .xml fallback
+        // covers older add-ons whose manifest is XML, while many add-ons ship
+        // a UI layout file named <folder>.xml beside their real <folder>.addon.
         Manifest entry;
         entry.folder = name;
-        if (!path.isEmpty())
-            entry = parse(path, name);
+        bool parsedAny = false;
+        for (const QString &suffix : {QStringLiteral(".txt"), QStringLiteral(".addon"), QStringLiteral(".xml")}) {
+            const QString candidate = info.absoluteFilePath() + QLatin1Char('/') + name + suffix;
+            if (!QFileInfo::exists(candidate))
+                continue;
+            const Manifest parsed = parse(candidate, name);
+            if (!parsedAny) {
+                entry = parsed;
+                parsedAny = true;
+            }
+            if (parsed.valid) {
+                entry = parsed;
+                break;
+            }
+        }
         found << entry;
     }
     return found;

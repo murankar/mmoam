@@ -5006,6 +5006,97 @@ private slots:
         QVERIFY(!installer.running());
     }
 
+    void catalogUidForMatchesDirAndNameCaseInsensitively() {
+        QTemporaryDir cache, emptyCache;
+        writeIndexArray(cache.path(), dependencyCatalog());
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+
+        QCOMPARE(dependencies::catalogUidFor(&index, QStringLiteral("dressingroomalt")), QString("3"));
+        QCOMPARE(dependencies::catalogUidFor(&index, QStringLiteral("DRESSING ROOM")), QString("3"));
+        QCOMPARE(dependencies::catalogUidFor(&index, QStringLiteral("libaddonmenu-2.0")), QString("2"));
+        QCOMPARE(dependencies::catalogUidFor(&index, QStringLiteral("LIBADDONMENU")), QString("2"));
+        QVERIFY(dependencies::catalogUidFor(&index, QStringLiteral("NoSuchLib")).isEmpty());
+        QVERIFY(dependencies::catalogUidFor(nullptr, QStringLiteral("SkyUI")).isEmpty());
+
+        AddonIndex emptyIndex(emptyCache.path(), "http://127.0.0.1:1");
+        QVERIFY(dependencies::catalogUidFor(&emptyIndex, QStringLiteral("SkyUI")).isEmpty());
+    }
+
+    void installDependenciesWhileCatalogIsLoadingReportsLoading() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        QVERIFY(QDir().mkpath(addon));
+        QVERIFY(QDir().mkpath(cache));
+        QVERIFY(writeAddonManifest(addon, "Consumer", "Consumer", "1.0",
+                                   "## DependsOn: LibGPS\n"));
+
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(dir.filePath("backups"));
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        installed.refresh();
+
+        const QVariantMap consumer = installedRow(installed, "Consumer");
+        QVERIFY(!consumer.isEmpty());
+        const QVariantList details = consumer.value("missingDependencyDetails").toList();
+        QCOMPARE(details.size(), 1);
+        QVERIFY(details.first().toMap().value("uid").toString().isEmpty());
+
+        installed.installDependencies(consumer.value("key").toString());
+        QCOMPARE(installed.statusMessage(),
+                 QStringLiteral("The add-on catalog is still loading. Try again in a moment."));
+        QVERIFY(!installer.running());
+        QVERIFY(installer.items().isEmpty());
+    }
+
+    void installDependenciesUsesCatalogEntryAndStartsInstaller() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(makeAddonDir(addon));
+        QVERIFY(writeAddonManifest(addon, "Consumer", "Consumer", "1.0",
+                                   "## DependsOn: LibGPS\n"));
+        writeIndexArray(cache, QJsonArray{catalogEntry("601", "LibGPS", "LibGPS", "1.0")});
+
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QByteArray zip = zipWithManifest("LibGPS", "## Title: LibGPS\n## Version: 1.0\n");
+        QVERIFY(!zip.isEmpty());
+        const QString md5 = QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex();
+        const QString url = server.baseUrl() + "/downloads/601.zip";
+        server.routes.insert("/downloads/601.zip", zip);
+        server.routes.insert("/filedetails/601.json",
+                             QJsonDocument(QJsonArray{detailObject("601", md5, url, {"LibGPS"})}).toJson());
+        writeDetails(cache, "601", md5, url, {"LibGPS"});
+
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        installed.setBackupDir(backups);
+
+        const QVariantMap consumer = installedRow(installed, "Consumer");
+        QVERIFY(!consumer.isEmpty());
+        const QVariantList details = consumer.value("missingDependencyDetails").toList();
+        QCOMPARE(details.size(), 1);
+        QCOMPARE(details.first().toMap().value("uid").toString(), QString("601"));
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installed.installDependencies(consumer.value("key").toString());
+        QVERIFY(installer.running());
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(finished.first().at(0).toBool());
+        QCOMPARE(installer.items().size(), 1);
+        QCOMPARE(installer.items().first().toMap().value("uid").toString(), QString("601"));
+        QCOMPARE(installer.items().first().toMap().value("state").toString(), QString("done"));
+        QVERIFY(QFileInfo::exists(addon + "/LibGPS/LibGPS.txt"));
+        QVERIFY(installedRow(installed, "Consumer").value("missingDependencies").toStringList().isEmpty());
+    }
+
     void appliedUpdateRecordSuppressesBadgeUntilCatalogChanges() {
         QTemporaryDir dir;
         const QString cache = dir.filePath("cache");
@@ -6649,6 +6740,44 @@ end
         QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+    }
+
+    void manifestPrefersAddonOverXmlLayout() {
+        QTemporaryDir dir;
+        const QString addonDir = dir.filePath("AddOns");
+        const QString layoutFolder = addonDir + "/CombatMetrics";
+        const QString xmlFolder = addonDir + "/LegacyXml";
+        QVERIFY(QDir().mkpath(layoutFolder));
+        QVERIFY(QDir().mkpath(xmlFolder));
+        // UI layout XML with no ## metadata lines beside the real .addon manifest.
+        QVERIFY(write(layoutFolder + "/CombatMetrics.xml",
+                      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                      "<GuiXml><Controls><TopLevelControl name=\"CombatMetricsWindow\"/></Controls></GuiXml>\n"));
+        QVERIFY(write(layoutFolder + "/CombatMetrics.addon",
+                      "## Title: Combat Metrics\n"
+                      "## Author: Example Author\n"
+                      "## Version: 1.2.3\n"));
+        // An older add-on whose only manifest is XML still parses.
+        QVERIFY(write(xmlFolder + "/LegacyXml.xml",
+                      "## Title: Legacy Xml Addon\n"
+                      "## Version: 0.9\n"));
+
+        const QList<Manifest> found = manifest::scan(addonDir);
+        QCOMPARE(found.size(), 2);
+        const Manifest layout = found.first();
+        QCOMPARE(layout.folder, QString("CombatMetrics"));
+        QVERIFY(layout.valid);
+        QCOMPARE(layout.title, QString("Combat Metrics"));
+        QCOMPARE(layout.version, QString("1.2.3"));
+        QVERIFY(layout.manifestPath.endsWith(".addon"));
+        QCOMPARE(layout.manifestPath, layoutFolder + "/CombatMetrics.addon");
+
+        const Manifest legacy = found.last();
+        QCOMPARE(legacy.folder, QString("LegacyXml"));
+        QVERIFY(legacy.valid);
+        QCOMPARE(legacy.title, QString("Legacy Xml Addon"));
+        QCOMPARE(legacy.version, QString("0.9"));
+        QVERIFY(legacy.manifestPath.endsWith(".xml"));
     }
 
 };

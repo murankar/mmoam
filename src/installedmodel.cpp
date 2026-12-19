@@ -589,9 +589,13 @@ void InstalledModel::installDependencies(const QString &key) {
     QStringList uids, unknown;
     for (const QVariant &entry : row.value("missingDependencyDetails").toList()) {
         const QVariantMap dep = entry.toMap();
-        const QString uid = dep.value("uid").toString();
+        const QString name = dep.value("name").toString();
+        const QString storedUid = dep.value("uid").toString();
+        const QString uid = !storedUid.isEmpty() && m_index && !m_index->addonFor(storedUid).isEmpty()
+                                ? storedUid
+                                : dependencies::catalogUidFor(m_index, name);
         if (uid.isEmpty()) {
-            unknown << dep.value("name").toString();
+            unknown << name;
             continue;
         }
         const QVariantMap addon = m_index ? m_index->addonFor(uid) : QVariantMap();
@@ -609,6 +613,8 @@ void InstalledModel::installDependencies(const QString &key) {
     if (uids.isEmpty()) {
         if (unknown.isEmpty())
             setStatusMessage(tr("All dependencies are already installed."));
+        else if (!m_index || m_index->addons().isEmpty())
+            setStatusMessage(tr("The add-on catalog is still loading. Try again in a moment."));
         else
             setStatusMessage(tr("No catalog entry is available for: %1.").arg(unknown.join(QStringLiteral(", "))));
         return;

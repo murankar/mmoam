@@ -115,6 +115,7 @@
   "Missing dependency: %1": "Manglende afhængighed: %1",
   "Needed by %1": "Brugt af %1",
   "No catalog entry is available for: %1.": "Der findes ikke et katalogindlæg for: %1.",
+  "The add-on catalog is still loading. Try again in a moment.": "Tilføjelseskataloget indlæses stadig. Prøv igen om et øjeblik.",
   "All dependencies are already installed.": "Alle afhængigheder er allerede installeret.",
   "Not found in the catalog": "Ikke fundet i kataloget",
   "The staged add-on was lost.": "Det midlertidigt udpakkede add-on blev mistet.",

@@ -109,6 +109,10 @@ struct Step {
 
 } // namespace
 
+QString catalogUidFor(const AddonIndex *index, const QString &name) {
+    return findCatalog(index, name).uid;
+}
+
 QVariantMap Dependency::toMap() const {
     QVariantMap map;
     map.insert(QStringLiteral("name"), name);
