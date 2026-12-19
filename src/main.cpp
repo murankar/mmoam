@@ -24,8 +24,10 @@
 #include "installedmodel.h"
 #include "keybindings.h"
 #include "portalfilepicker.h"
+#include "pricesearch.h"
 #include "theme.h"
 #include "translator.h"
+#include "tradersearch.h"
 #include "ttcmanager.h"
 
 namespace {
@@ -97,6 +99,8 @@ int main(int argc, char *argv[]) {
     InstalledModel installed(&addonIndex, &installer);
     BackupManager backups(&addonIndex);
     TtcManager ttc;
+    PriceSearch priceSearch;
+    TraderSearch traderSearch;
     // Add-ons are installed into the folder kept in settings; connect before
     // the window opens so startup detection and later saves agree.
     installer.setAddonDir(backend.addonDir());
@@ -106,6 +110,8 @@ int main(int argc, char *argv[]) {
     backups.setAddonDir(backend.addonDir());
     backups.setBackupDir(backend.backupDir());
     ttc.setAddonDir(backend.addonDir());
+    priceSearch.setAddonDir(backend.addonDir());
+    traderSearch.setAddonDir(backend.addonDir());
     // Restoring a SavedVariables backup reinstalls missing add-ons through
     // the same pipeline (and the same dependency dialog) as a normal install.
     backups.setReinstallRequest([&installer](const QStringList &uids) {
@@ -119,6 +125,8 @@ int main(int argc, char *argv[]) {
         installed.setAddonDir(backend.addonDir());
         backups.setAddonDir(backend.addonDir());
         ttc.setAddonDir(backend.addonDir());
+        priceSearch.setAddonDir(backend.addonDir());
+        traderSearch.setAddonDir(backend.addonDir());
     });
     QObject::connect(&backend, &Backend::backupDirChanged, &installer, [&] {
         installer.setBackupDir(backend.backupDir());
@@ -147,6 +155,8 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("installedModel", &installed);
     engine.rootContext()->setContextProperty("backupManager", &backups);
     engine.rootContext()->setContextProperty("ttcManager", &ttc);
+    engine.rootContext()->setContextProperty("priceSearch", &priceSearch);
+    engine.rootContext()->setContextProperty("traderSearch", &traderSearch);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;

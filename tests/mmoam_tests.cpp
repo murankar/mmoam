@@ -38,8 +38,10 @@
 #include "keybindings.h"
 #include "installedmodel.h"
 #include "manifest.h"
+#include "pricesearch.h"
 #include "theme.h"
 #include "translator.h"
+#include "tradersearch.h"
 #include "ttcmanager.h"
 
 namespace {
@@ -522,6 +524,138 @@ QStringList folderNames(const QString &addonDir) {
             names << info.fileName();
     names.sort();
     return names;
+}
+
+// Small generated-Lua fixtures matching the TTC add-on's on-disk shape.
+QByteArray priceFixtureLua() {
+    return QByteArray(R"(--Version = 1
+function TamrielTradeCentrePrice:LoadPriceTableNA()
+self.PriceTable={["Data"]={
+[100]={[1]={[50]={[-1]={["A"]=100,["X"]=150,["N"]=90,["EC"]=5,["AC"]=5,["SA"]=120.5,},},},[2]={[50]={[-1]={["A"]=200,["X"]=250,["N"]=150,["EC"]=8,["AC"]=16,},},},},[200]={[1]={[10]={[3]={[4]={["A"]=487.5,["X"]=500,["N"]=450,["EC"]=4,["AC"]=4,},},[5]={[3]={["A"]=300,["X"]=310,["N"]=290,["EC"]=4,["AC"]=8,["SA"]=333.333,},},},},},[300]={[0]={[10]={[-1]={[""]={["A"]=487.5,["X"]=500,["N"]=450,["EC"]=7,["AC"]=7,},},},[20]={[-1]={["0|1|7"]={["A"]=15,["X"]=15,["N"]=15,["EC"]=2,["AC"]=2,},["0|27"]={["A"]=16.25,["X"]=16.25,["N"]=16.25,["EC"]=3,["AC"]=3,},},},},},},["TimeStamp"]=1781753574,}
+end
+)");
+}
+
+QByteArray lookupFixtureLua() {
+    return QByteArray("--Version = 1\n"
+                      "function TamrielTradeCentre:LoadItemLookUpTable()\n"
+                      "self.ItemLookUpTable={[\"test sword\"]={[50]=100,},[\"test mace\"]={[50]=200,},"
+                      "[\"test potion\"]={[10]=300,},[\"escaped \\\"test\\\" blade\"]={[50]=200,},"
+                      "[\"no price item\"]={[1]=999,},}\n"
+                      "end\n");
+}
+
+bool writeTtcFixture(const QString &addonDir, const QByteArray &price, const QByteArray &lookup) {
+    const QString ttc = addonDir + "/TamrielTradeCentre";
+    if (!QDir().mkpath(ttc))
+        return false;
+    return write(ttc + "/PriceTableNA.lua", price) && write(ttc + "/ItemLookUpTable_EN.lua", lookup);
+}
+
+
+QByteArray traderInitFixtureLua() {
+    return QByteArray(R"(--Version = 1
+local KioskIDNPCsTable = {
+  [0] = { GetString(TTC_NPC_MENGILWAEN), GetString(TTC_NPC_NELVONGALEN), },
+  [52] = { GetString(TTC_NPC_DAHINNA), },
+}
+)");
+}
+
+QByteArray traderLangFixtureLua() {
+    return QByteArray(R"(--Version = 1
+ZO_CreateStringId("TTC_NPC_MENGILWAEN", "mengilwaen")
+ZO_CreateStringId("TTC_NPC_NELVONGALEN", "nelvongalen")
+ZO_CreateStringId("TTC_NPC_DAHINNA", "dahinna")
+)");
+}
+
+QByteArray traderSavedVarsFixtureLua() {
+    return QByteArray(R"(-- TTC SavedVariables fixture
+TamrielTradeCentreVars = {
+  ["Default"] = {
+    ["@account"] = {
+      ["$AccountWide"] = {
+        ["NAData"] = {
+          ["Guilds"] = {
+            ["Alpha Traders"] = {
+              ["KioskLocationID"] = 0,
+              ["LastUpdate"] = 1780854358,
+              ["Entries"] = {
+                [0] = { ["Name"] = "Crafting Motif 108: Test", ["TotalPrice"] = 7000, ["Amount"] = 1, ["CharacterName"] = "SecretPlayer", ["Location"] = "Zone Name", },
+                [1] = { ["Name"] = "Test Sword", ["TotalPrice"] = 487.5, ["Amount"] = 2, ["CharacterName"] = "SecretPlayer", },
+                [2] = { ["Name"] = "No Price Item", ["Amount"] = 1, },
+                [3] = { ["TotalPrice"] = 999, ["Amount"] = 1, },
+              },
+            },
+            ["Beta Guild"] = {
+              ["KioskLocationID"] = 52,
+              ["Entries"] = {
+                [0] = { ["Name"] = "Test Sword", ["TotalPrice"] = 500, ["Amount"] = 1, },
+              },
+            },
+          },
+          ["AutoRecordEntries"] = {
+            ["Count"] = 1,
+            ["Guilds"] = {
+              ["Auto Guild"] = {
+                ["KioskLocationID"] = 52,
+                ["Entries"] = {
+                  [0] = { ["Name"] = "Test Potion", ["TotalPrice"] = 25.5, ["Amount"] = 4, },
+                },
+              },
+            },
+          },
+        },
+        ["EUData"] = {
+          ["Guilds"] = {
+            ["Gamma EU Guild"] = {
+              ["KioskLocationID"] = 52,
+              ["Entries"] = {
+                [0] = { ["Name"] = "Test Sword", ["TotalPrice"] = 1234.5, ["Amount"] = 3, },
+              },
+            },
+          },
+        },
+      },
+      ["CharacterOne"] = {
+        ["NAData"] = {
+          ["Guilds"] = {
+            ["Alpha Traders"] = {
+              ["KioskLocationID"] = 0,
+              ["Entries"] = {
+                [0] = { ["Name"] = "Crafting Motif 108: Test", ["TotalPrice"] = 7000, ["Amount"] = 1, },
+                [1] = { ["Name"] = "Test Sword", ["TotalPrice"] = 487.5, ["Amount"] = 2, },
+              },
+            },
+            ["Beta Guild"] = {
+              ["KioskLocationID"] = 52,
+              ["Entries"] = {
+                [0] = { ["Name"] = "Test Sword", ["TotalPrice"] = 500, ["Amount"] = 1, },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+}
+)");
+}
+
+bool writeTraderFixture(const QString &addons, const QByteArray &savedVars,
+                        bool writeInit = true, bool writeLang = true) {
+    const QString ttc = addons + "/TamrielTradeCentre";
+    if (!QDir().mkpath(ttc + "/lang"))
+        return false;
+    const QString savedDir = QDir::cleanPath(addons + "/../SavedVariables");
+    if (!QDir().mkpath(savedDir))
+        return false;
+    if (writeInit && !write(ttc + "/TamrielTradeCentreInit.lua", traderInitFixtureLua()))
+        return false;
+    if (writeLang && !write(ttc + "/lang/en.lua", traderLangFixtureLua()))
+        return false;
+    return write(savedDir + "/TamrielTradeCentre.lua", savedVars);
 }
 
 } // namespace
@@ -5026,6 +5160,814 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
+    void priceSearchClearsMatchesAndSearchesNames() {
+        QTemporaryDir dir;
+        const QString addons = dir.filePath("AddOns");
+        QVERIFY(writeTtcFixture(addons, priceFixtureLua(), lookupFixtureLua()));
+
+        PriceSearch search;
+        search.setAddonDir(addons);
+        QCOMPARE(search.addonDir(), addons);
+        search.search("TEST");
+        QCOMPARE(search.results().size(), 4);
+        QStringList names;
+        for (const QVariant &row : search.results())
+            names << row.toMap().value("name").toString();
+        QCOMPARE(names, QStringList({"escaped \"test\" blade", "test mace", "test potion", "test sword"}));
+        QVERIFY(search.statusMessage().isEmpty());
+        QVERIFY(!search.updatedText().isEmpty());
+        QVERIFY(!search.busy());
+
+        // Substring match on the name, not the item id.
+        search.search("test SWORD");
+        QCOMPARE(search.results().size(), 1);
+        QCOMPARE(search.results().first().toMap().value("name").toString(), QString("test sword"));
+        QCOMPARE(search.results().first().toMap().value("itemId").toLongLong(), 100LL);
+        QCOMPARE(search.results().first().toMap().value("region").toString(), QString("NA"));
+        search.search("100");
+        QVERIFY(search.results().isEmpty());
+        QCOMPARE(search.statusMessage(), QString("No matches."));
+
+        // A lookup entry without price data is not a result.
+        search.search("no price");
+        QVERIFY(search.results().isEmpty());
+        QCOMPARE(search.statusMessage(), QString("No matches."));
+
+        search.search("test");
+        QCOMPARE(search.results().size(), 4);
+        search.search(QString());
+        QVERIFY(search.results().isEmpty());
+        QVERIFY(search.statusMessage().isEmpty());
+    }
+
+    void priceSearchSelectsBestLeafAndFormatsFields() {
+        QTemporaryDir dir;
+        const QString addons = dir.filePath("AddOns");
+        QVERIFY(writeTtcFixture(addons, priceFixtureLua(), lookupFixtureLua()));
+
+        PriceSearch search;
+        search.setAddonDir(addons);
+
+        // Item 100: two leaves, the second has more entries; no SA falls back to A.
+        search.search("test sword");
+        QCOMPARE(search.results().size(), 1);
+        const QVariantMap sword = search.results().first().toMap();
+        QCOMPARE(sword.value("suggested").toString(), QString("200"));
+        QCOMPARE(sword.value("average").toString(), QString("200"));
+        QCOMPARE(sword.value("min").toString(), QString("150"));
+        QCOMPARE(sword.value("max").toString(), QString("250"));
+        QCOMPARE(sword.value("entries").toString(), QString("8"));
+        QCOMPARE(sword.value("variants").toInt(), 2);
+
+        // Item 200: equal EC, higher AC wins; SA rounds to two decimals.
+        search.search("test mace");
+        const QVariantMap mace = search.results().first().toMap();
+        QCOMPARE(mace.value("suggested").toString(), QString("333.33"));
+        QCOMPARE(mace.value("average").toString(), QString("300"));
+        QCOMPARE(mace.value("min").toString(), QString("290"));
+        QCOMPARE(mace.value("max").toString(), QString("310"));
+        QCOMPARE(mace.value("entries").toString(), QString("4"));
+        QCOMPARE(mace.value("variants").toInt(), 2);
+
+        // Item 300: potion-style string/empty variant keys and a fractional average.
+        search.search("test potion");
+        const QVariantMap potion = search.results().first().toMap();
+        QCOMPARE(potion.value("suggested").toString(), QString("487.50"));
+        QCOMPARE(potion.value("average").toString(), QString("487.50"));
+        QCOMPARE(potion.value("min").toString(), QString("450"));
+        QCOMPARE(potion.value("max").toString(), QString("500"));
+        QCOMPARE(potion.value("entries").toString(), QString("7"));
+        QCOMPARE(potion.value("variants").toInt(), 3);
+
+        // Escaped quotes in item names are unescaped.
+        search.search("escaped \"test\"");
+        QCOMPARE(search.results().size(), 1);
+        QCOMPARE(search.results().first().toMap().value("name").toString(), QString("escaped \"test\" blade"));
+    }
+
+    void priceSearchReportsMissingAndMalformedFiles() {
+        QTemporaryDir dir;
+        const QString noTable = "No local price table found; update it from the TTC view.";
+
+        PriceSearch unset;
+        unset.search("sword");
+        QVERIFY(unset.results().isEmpty());
+        QCOMPARE(unset.statusMessage(), noTable);
+
+        PriceSearch search;
+        search.setAddonDir(dir.path());
+        search.search("sword");
+        QVERIFY(search.results().isEmpty());
+        QCOMPARE(search.statusMessage(), noTable);
+        QVERIFY(search.updatedText().isEmpty());
+
+        const QString ttc = dir.filePath("TamrielTradeCentre");
+        QVERIFY(QDir().mkpath(ttc));
+        search.search("sword");
+        QCOMPARE(search.statusMessage(), noTable);
+
+        // Price table present, lookup table missing.
+        QVERIFY(write(ttc + "/PriceTableNA.lua", priceFixtureLua()));
+        search.search("sword");
+        QVERIFY(search.results().isEmpty());
+        QCOMPARE(search.statusMessage(), QString("No local item lookup table found."));
+        QVERIFY(search.updatedText().isEmpty());
+
+        // Malformed/truncated price table.
+        QVERIFY(write(ttc + "/ItemLookUpTable_EN.lua", lookupFixtureLua()));
+        QVERIFY(write(ttc + "/PriceTableNA.lua",
+                      "function TamrielTradeCentrePrice:LoadPriceTableNA()\n"
+                      "self.PriceTable={[\"Data\"]={[100]={[1]={[50]={\n"));
+        search.search("sword");
+        QVERIFY(search.results().isEmpty());
+        QCOMPARE(search.statusMessage(), QString("The price table could not be read."));
+        QVERIFY(search.updatedText().isEmpty());
+        QVERIFY(!search.busy());
+
+        // Malformed lookup table.
+        QVERIFY(write(ttc + "/PriceTableNA.lua", priceFixtureLua()));
+        QVERIFY(write(ttc + "/ItemLookUpTable_EN.lua",
+                      "function TamrielTradeCentre:LoadItemLookUpTable()\n"
+                      "self.ItemLookUpTable={[\"test sword\"]={[50]="));
+        search.search("sword");
+        QVERIFY(search.results().isEmpty());
+        QCOMPARE(search.statusMessage(), QString("The item lookup table could not be read."));
+        QVERIFY(search.updatedText().isEmpty());
+    }
+
+    void priceSearchReloadsWhenFilesChange() {
+        QTemporaryDir dir;
+        const QString addons = dir.filePath("AddOns");
+        QVERIFY(writeTtcFixture(addons, priceFixtureLua(), lookupFixtureLua()));
+        const QString ttc = addons + "/TamrielTradeCentre";
+
+        PriceSearch search;
+        search.setAddonDir(addons);
+        search.search("test sword");
+        QCOMPARE(search.results().size(), 1);
+        QCOMPARE(search.results().first().toMap().value("average").toString(), QString("200"));
+        const QString firstUpdated = search.updatedText();
+        QVERIFY(!firstUpdated.isEmpty());
+
+        // Rewrite only the price table; the new value must be used.
+        QTest::qWait(20);
+        QVERIFY(write(ttc + "/PriceTableNA.lua", QByteArray(R"(--Version = 2
+function TamrielTradeCentrePrice:LoadPriceTableNA()
+self.PriceTable={["Data"]={[100]={[1]={[50]={[-1]={["A"]=777,["X"]=800,["N"]=700,["EC"]=3,["AC"]=3,},},},},},["TimeStamp"]=1781760000,}
+end
+)")));
+        search.search("test sword");
+        QCOMPARE(search.results().size(), 1);
+        QCOMPARE(search.results().first().toMap().value("average").toString(), QString("777"));
+        QCOMPARE(search.results().first().toMap().value("variants").toInt(), 1);
+        QVERIFY(search.updatedText() != firstUpdated);
+
+        // Rewrite only the lookup table; the new name must resolve.
+        QTest::qWait(20);
+        QVERIFY(write(ttc + "/ItemLookUpTable_EN.lua", QByteArray(R"(--Version = 2
+function TamrielTradeCentre:LoadItemLookUpTable()
+self.ItemLookUpTable={["reloaded blade"]={[50]=100,},}
+end
+)")));
+        search.search("reloaded blade");
+        QCOMPARE(search.results().size(), 1);
+        QCOMPARE(search.results().first().toMap().value("name").toString(), QString("reloaded blade"));
+        QCOMPARE(search.results().first().toMap().value("average").toString(), QString("777"));
+        search.search("test sword");
+        QVERIFY(search.results().isEmpty());
+        QCOMPARE(search.statusMessage(), QString("No matches."));
+    }
+
+    void ttcPriceSearchTypingAndRendering() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+        PriceSearch priceSearch;
+        const QString addons = dir.filePath("AddOns");
+        QVERIFY(writeTtcFixture(addons, priceFixtureLua(), lookupFixtureLua()));
+        priceSearch.setAddonDir(addons);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.rootContext()->setContextProperty("priceSearch", &priceSearch);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QQmlProperty::write(window, "section", 6);
+        QCOMPARE(window->property("section").toInt(), 6);
+
+        auto *field = item(window->contentItem(), "ttcPriceSearch");
+        QVERIFY(field);
+        QVERIFY(item(window->contentItem(), "ttcPriceStatus"));
+        QVERIFY(item(window->contentItem(), "ttcPriceUpdated"));
+        auto *resultsView = item(window->contentItem(), "ttcPriceResults");
+        QVERIFY(resultsView);
+
+        field->forceActiveFocus();
+        QVERIFY(field->property("activeFocus").toBool());
+        QTest::keyClick(window, '2');
+        QCOMPARE(window->property("section").toInt(), 6);
+        field->setProperty("text", QString());
+        for (const char ch : QByteArray("test"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(field->property("text").toString(), QString("test"));
+        QCOMPARE(window->property("section").toInt(), 6);
+        QTRY_COMPARE(priceSearch.results().size(), qsizetype(4));
+        QTRY_COMPARE(resultsView->property("count").toInt(), 4);
+        auto *updated = item(window->contentItem(), "ttcPriceUpdated");
+        QVERIFY(updated);
+        QTRY_VERIFY(updated->property("text").toString().startsWith("Updated: "));
+
+        field->setProperty("text", "test mace");
+        QTRY_COMPARE(priceSearch.results().size(), qsizetype(1));
+        QQuickItem *nameLabel = nullptr;
+        QTRY_VERIFY((nameLabel = item(window->contentItem(), "ttcPriceName")) != nullptr);
+        QTRY_COMPARE(nameLabel->property("text").toString(), QString("test mace"));
+        auto *region = item(window->contentItem(), "ttcPriceRegion");
+        QVERIFY(region);
+        QCOMPARE(region->property("text").toString(), QString("NA"));
+        auto *suggested = item(window->contentItem(), "ttcPriceSuggested");
+        QVERIFY(suggested);
+        QVERIFY(suggested->property("text").toString().contains("333.33"));
+        auto *detailsLabel = item(window->contentItem(), "ttcPriceDetails");
+        QVERIFY(detailsLabel);
+        QVERIFY(detailsLabel->property("text").toString().contains("300"));
+        QVERIFY(detailsLabel->property("text").toString().contains("290"));
+        QVERIFY(detailsLabel->property("text").toString().contains("310"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+    void traderSearchParsesSearchesAndResolvesListings() {
+        QTemporaryDir dir;
+        const QString addons = dir.filePath("AddOns");
+        QVERIFY(writeTraderFixture(addons, traderSavedVarsFixtureLua()));
+
+        TraderSearch search;
+        search.setAddonDir(addons);
+        QCOMPARE(search.addonDir(), addons);
+        search.search("TEST SWORD");
+        QCOMPARE(search.results().size(), 3);
+        QVERIFY(search.statusMessage().isEmpty());
+        QCOMPARE(search.listingsSummary(), QString("5 listings from 4 guilds"));
+
+        const QVariantList rows = search.results();
+        const QVariantMap alpha = rows.at(0).toMap();
+        QCOMPARE(alpha.value("item").toString(), QString("Test Sword"));
+        QCOMPARE(alpha.value("guild").toString(), QString("Alpha Traders"));
+        QCOMPARE(alpha.value("kioskId").toInt(), 0);
+        QCOMPARE(alpha.value("npcs").toString(), QString("Mengilwaen, Nelvongalen"));
+        QCOMPARE(alpha.value("price").toString(), QString("487.50"));
+        QCOMPARE(alpha.value("amount").toInt(), 2);
+        QCOMPARE(alpha.value("region").toString(), QString("NA"));
+
+        const QVariantMap beta = rows.at(1).toMap();
+        QCOMPARE(beta.value("guild").toString(), QString("Beta Guild"));
+        QCOMPARE(beta.value("kioskId").toInt(), 52);
+        QCOMPARE(beta.value("npcs").toString(), QString("Dahinna"));
+        QCOMPARE(beta.value("price").toString(), QString("500"));
+        QCOMPARE(beta.value("region").toString(), QString("NA"));
+
+        const QVariantMap gamma = rows.at(2).toMap();
+        QCOMPARE(gamma.value("guild").toString(), QString("Gamma EU Guild"));
+        QCOMPARE(gamma.value("region").toString(), QString("EU"));
+        QCOMPARE(gamma.value("price").toString(), QString("1234.50"));
+        QCOMPARE(gamma.value("amount").toInt(), 3);
+
+        // Integral prices have no decimals; duplicate listings across account
+        // branches collapse to one row.
+        search.search("crafting motif");
+        QCOMPARE(search.results().size(), 1);
+        const QVariantMap motif = search.results().first().toMap();
+        QCOMPARE(motif.value("item").toString(), QString("Crafting Motif 108: Test"));
+        QCOMPARE(motif.value("guild").toString(), QString("Alpha Traders"));
+        QCOMPARE(motif.value("price").toString(), QString("7000"));
+        QCOMPARE(motif.value("amount").toInt(), 1);
+        QCOMPARE(motif.value("region").toString(), QString("NA"));
+
+        // AutoRecordEntries.Guilds is searched too.
+        search.search("test potion");
+        QCOMPARE(search.results().size(), 1);
+        const QVariantMap potion = search.results().first().toMap();
+        QCOMPARE(potion.value("guild").toString(), QString("Auto Guild"));
+        QCOMPARE(potion.value("price").toString(), QString("25.50"));
+        QCOMPARE(potion.value("amount").toInt(), 4);
+
+        // Entries missing a Name or TotalPrice were skipped.
+        search.search("no price");
+        QVERIFY(search.results().isEmpty());
+        QCOMPARE(search.statusMessage(), QString("No matches."));
+
+        // Partial query matches every listing once (deduplicated, invalid
+        // entries excluded): motif, potion and three Test Swords.
+        search.search("test");
+        QCOMPARE(search.results().size(), 5);
+
+        // Empty query clears rows and status.
+        search.search(QString());
+        QVERIFY(search.results().isEmpty());
+        QVERIFY(search.statusMessage().isEmpty());
+    }
+
+    void traderSearchMissingNpcFilesYieldEmptyNpcs() {
+        const auto npcsFor = [](bool withInit, bool withLang) {
+            QTemporaryDir dir;
+            const QString addons = dir.filePath("AddOns");
+            if (!writeTraderFixture(addons, traderSavedVarsFixtureLua(), withInit, withLang))
+                return QStringLiteral("<write failed>");
+            TraderSearch search;
+            search.setAddonDir(addons);
+            search.search("crafting motif");
+            if (search.results().size() != 1)
+                return QStringLiteral("<no result>");
+            return search.results().first().toMap().value("npcs").toString();
+        };
+        QCOMPARE(npcsFor(true, true), QString("Mengilwaen, Nelvongalen"));
+        QCOMPARE(npcsFor(false, true), QString());
+        QCOMPARE(npcsFor(true, false), QString());
+    }
+
+    void traderSearchReportsStatuses() {
+        const QString noSavedVars =
+            "No TTC SavedVariables found; log out of the game once so it writes them.";
+
+        TraderSearch unset;
+        unset.search("sword");
+        QVERIFY(unset.results().isEmpty());
+        QCOMPARE(unset.statusMessage(), noSavedVars);
+
+        QTemporaryDir missingDir;
+        TraderSearch missing;
+        const QString missingAddons = missingDir.filePath("AddOns");
+        QVERIFY(QDir().mkpath(missingAddons));
+        missing.setAddonDir(missingAddons);
+        missing.search("sword");
+        QVERIFY(missing.results().isEmpty());
+        QCOMPARE(missing.statusMessage(), noSavedVars);
+        QVERIFY(missing.listingsSummary().isEmpty());
+
+        QTemporaryDir badDir;
+        TraderSearch bad;
+        const QString badAddons = badDir.filePath("AddOns");
+        QVERIFY(writeTraderFixture(badAddons, QByteArray("TamrielTradeCentreVars = { [\"Default\"] = {")));
+        bad.setAddonDir(badAddons);
+        bad.search("sword");
+        QVERIFY(bad.results().isEmpty());
+        QCOMPARE(bad.statusMessage(), QString("The TTC SavedVariables could not be read."));
+        QVERIFY(bad.listingsSummary().isEmpty());
+
+        QTemporaryDir emptyDir;
+        TraderSearch empty;
+        const QString emptyAddons = emptyDir.filePath("AddOns");
+        QVERIFY(writeTraderFixture(emptyAddons, QByteArray("TamrielTradeCentreVars = { [\"Default\"] = { }, }")));
+        empty.setAddonDir(emptyAddons);
+        empty.search("sword");
+        QVERIFY(empty.results().isEmpty());
+        QCOMPARE(empty.statusMessage(), QString("No trader listings found."));
+    }
+
+    void traderSearchReloadsWhenSavedVariablesChange() {
+        QTemporaryDir dir;
+        const QString addons = dir.filePath("AddOns");
+        QVERIFY(writeTraderFixture(addons, traderSavedVarsFixtureLua()));
+
+        TraderSearch search;
+        search.setAddonDir(addons);
+        search.search("reload");
+        QVERIFY(search.results().isEmpty());
+        QCOMPARE(search.statusMessage(), QString("No matches."));
+
+        QTest::qWait(20);
+        QVERIFY(writeTraderFixture(addons, QByteArray(R"(TamrielTradeCentreVars = {
+  ["Default"] = {
+    ["@account"] = {
+      ["$AccountWide"] = {
+        ["NAData"] = {
+          ["Guilds"] = {
+            ["Reload Guild"] = {
+              ["KioskLocationID"] = 0,
+              ["Entries"] = {
+                [0] = { ["Name"] = "Reloaded Blade", ["TotalPrice"] = 99, ["Amount"] = 1, },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+}
+)")));
+        search.search("reload");
+        QCOMPARE(search.results().size(), 1);
+        const QVariantMap row = search.results().first().toMap();
+        QCOMPARE(row.value("item").toString(), QString("Reloaded Blade"));
+        QCOMPARE(row.value("guild").toString(), QString("Reload Guild"));
+        QCOMPARE(row.value("price").toString(), QString("99"));
+        QCOMPARE(search.listingsSummary(), QString("1 listings from 1 guilds"));
+        QVERIFY(search.statusMessage().isEmpty());
+    }
+
+    void traderSearchRowsExcludePlayerAndLocationFields() {
+        QTemporaryDir dir;
+        const QString addons = dir.filePath("AddOns");
+        QVERIFY(writeTraderFixture(addons, traderSavedVarsFixtureLua()));
+
+        TraderSearch search;
+        search.setAddonDir(addons);
+        search.search("test sword");
+        QVERIFY(!search.results().isEmpty());
+        const QStringList expectedKeys{"amount", "guild", "item", "kioskId", "npcs", "price", "region"};
+        for (const QVariant &entry : search.results()) {
+            const QVariantMap row = entry.toMap();
+            QStringList keys = row.keys();
+            keys.sort();
+            QCOMPARE(keys, expectedKeys);
+            for (const QVariant &value : row) {
+                const QString text = value.toString();
+                QVERIFY(!text.contains("SecretPlayer"));
+                QVERIFY(!text.contains("Zone Name"));
+                QVERIFY(!text.contains("@account"));
+                QVERIFY(!text.contains("CharacterOne"));
+            }
+        }
+    }
+
+    void ttcViewTabsSwitchToTraderListings() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 6);
+        QCOMPARE(window->property("section").toInt(), 6);
+
+        auto *tabs = item(window->contentItem(), "ttcTabs");
+        QVERIFY(tabs);
+        auto *pages = item(window->contentItem(), "ttcPages");
+        QVERIFY(pages);
+        QCOMPARE(pages->property("currentIndex").toInt(), 0);
+        auto *pricesPage = item(window->contentItem(), "ttcPricesPage");
+        QVERIFY(pricesPage);
+        QVERIFY(pricesPage->isVisible());
+
+        tabs->setProperty("currentIndex", 1);
+        QTRY_COMPARE(pages->property("currentIndex").toInt(), 1);
+        QTRY_VERIFY(!pricesPage->isVisible());
+        auto *traderResults = item(window->contentItem(), "ttcTraderResults");
+        QVERIFY(traderResults);
+        QTRY_VERIFY(traderResults->isVisible());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ttcViewTraderSearchTypingDoesNotSwitchSection() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QQmlProperty::write(window, "section", 6);
+        QCOMPARE(window->property("section").toInt(), 6);
+
+        auto *tabs = item(window->contentItem(), "ttcTabs");
+        QVERIFY(tabs);
+        tabs->setProperty("currentIndex", 1);
+        auto *field = item(window->contentItem(), "ttcTraderSearch");
+        QVERIFY(field);
+        field->forceActiveFocus();
+        QVERIFY(field->property("activeFocus").toBool());
+        QTest::keyClick(window, '2');
+        QCOMPARE(window->property("section").toInt(), 6);
+        QVERIFY(field->property("activeFocus").toBool());
+        QTest::keyClick(window, 't');
+        QCOMPARE(window->property("section").toInt(), 6);
+        QVERIFY(field->property("text").toString().contains("2"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ttcViewTraderSearchRendersGuildRows() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+        TraderSearch traderSearch;
+        const QString addons = dir.filePath("AddOns");
+        QVERIFY(writeTraderFixture(addons, traderSavedVarsFixtureLua()));
+        traderSearch.setAddonDir(addons);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.rootContext()->setContextProperty("traderSearch", &traderSearch);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 6);
+        QCOMPARE(window->property("section").toInt(), 6);
+
+        auto *tabs = item(window->contentItem(), "ttcTabs");
+        QVERIFY(tabs);
+        tabs->setProperty("currentIndex", 1);
+        auto *field = item(window->contentItem(), "ttcTraderSearch");
+        QVERIFY(field);
+        field->setProperty("text", "test sword");
+        QTRY_COMPARE(traderSearch.results().size(), qsizetype(3));
+        auto *resultsView = item(window->contentItem(), "ttcTraderResults");
+        QVERIFY(resultsView);
+        QTRY_COMPARE(resultsView->property("count").toInt(), 3);
+        QQuickItem *guildLabel = nullptr;
+        QTRY_VERIFY((guildLabel = item(window->contentItem(), "ttcTraderGuild")) != nullptr);
+        QTRY_VERIFY(guildLabel->property("text").toString().contains("Alpha Traders"));
+        auto *summary = item(window->contentItem(), "ttcTraderSummary");
+        QVERIFY(summary);
+        QTRY_COMPARE(summary->property("text").toString(), traderSearch.listingsSummary());
+        QVERIFY(!traderSearch.listingsSummary().isEmpty());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ttcViewEsoHubButtonExistsAndEnabled() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 6);
+
+        auto *tabs = item(window->contentItem(), "ttcTabs");
+        QVERIFY(tabs);
+        tabs->setProperty("currentIndex", 1);
+        auto *button = item(window->contentItem(), "ttcEsoHubButton");
+        QVERIFY(button);
+        QVERIFY(button->property("enabled").toBool());
+        QVERIFY(button->property("text").toString().contains("ESO-Hub"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ttcViewControlsFitWindowWidth() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 6);
+        QCOMPARE(window->property("section").toInt(), 6);
+
+        const auto rectInWindow = [&](QQuickItem *thing) {
+            return thing->mapRectToItem(window->contentItem(),
+                                        QRectF(0, 0, thing->width(), thing->height()));
+        };
+        const qreal tolerance = 1.0;
+        const qreal windowWidth = window->width();
+
+        auto *view = item(window->contentItem(), "ttcView");
+        auto *mode = item(window->contentItem(), "ttcModeCombo");
+        auto *region = item(window->contentItem(), "ttcRegionCombo");
+        auto *update = item(window->contentItem(), "ttcUpdateButton");
+        auto *tabs = item(window->contentItem(), "ttcTabs");
+        auto *priceField = item(window->contentItem(), "ttcPriceSearch");
+        auto *log = item(window->contentItem(), "ttcLogText");
+        auto *intervalSpin = item(window->contentItem(), "ttcIntervalSpin");
+        auto *autoOffSpin = item(window->contentItem(), "ttcAutoOffSpin");
+        auto *autoOffHint = item(window->contentItem(), "ttcAutoOffHint");
+        QVERIFY(view);
+        QVERIFY(mode);
+        QVERIFY(region);
+        QVERIFY(update);
+        QVERIFY(tabs);
+        QVERIFY(priceField);
+        QVERIFY(log);
+        QVERIFY(intervalSpin);
+        QVERIFY(autoOffSpin);
+        QVERIFY(autoOffHint);
+        const QRectF viewRect = rectInWindow(view);
+        QVERIFY(viewRect.right() <= windowWidth + tolerance);
+
+        QTRY_VERIFY(rectInWindow(intervalSpin).right()
+                    <= rectInWindow(autoOffSpin).left() + tolerance);
+        QTRY_VERIFY(!rectInWindow(autoOffHint).intersects(rectInWindow(autoOffSpin)));
+        QTRY_VERIFY(rectInWindow(autoOffHint).top()
+                    >= rectInWindow(autoOffSpin).bottom() - tolerance);
+        QTRY_VERIFY(rectInWindow(autoOffHint).right() <= viewRect.right() + tolerance);
+        QTRY_VERIFY(rectInWindow(autoOffHint).right() <= windowWidth + tolerance);
+
+        QTRY_VERIFY(rectInWindow(region).right() <= viewRect.right() + tolerance);
+        QTRY_VERIFY(rectInWindow(region).right() <= windowWidth + tolerance);
+        QTRY_VERIFY(rectInWindow(update).right() <= viewRect.right() + tolerance);
+        QTRY_VERIFY(rectInWindow(update).right() <= windowWidth + tolerance);
+        QTRY_VERIFY(rectInWindow(mode).right() <= viewRect.right() + tolerance);
+        QTRY_VERIFY(rectInWindow(mode).right() <= windowWidth + tolerance);
+        QTRY_VERIFY(rectInWindow(mode).right() <= rectInWindow(region).left() + tolerance);
+        QTRY_VERIFY(rectInWindow(tabs).right() <= viewRect.right() + tolerance);
+        QTRY_VERIFY(rectInWindow(tabs).right() <= windowWidth + tolerance);
+        QTRY_VERIFY(tabs->width() <= windowWidth + tolerance);
+        QTRY_VERIFY(rectInWindow(priceField).right() <= viewRect.right() + tolerance);
+        QTRY_VERIFY(rectInWindow(priceField).right() <= windowWidth + tolerance);
+        QTRY_VERIFY(log->isVisible());
+        QTRY_VERIFY(log->height() > 0);
+        QTRY_VERIFY(rectInWindow(log).bottom() <= window->contentItem()->height() + tolerance);
+
+        tabs->setProperty("currentIndex", 1);
+        auto *traderField = item(window->contentItem(), "ttcTraderSearch");
+        auto *esoHub = item(window->contentItem(), "ttcEsoHubButton");
+        QVERIFY(traderField);
+        QVERIFY(esoHub);
+        QTRY_VERIFY(rectInWindow(traderField).right() <= viewRect.right() + tolerance);
+        QTRY_VERIFY(rectInWindow(traderField).right() <= windowWidth + tolerance);
+        QTRY_VERIFY(rectInWindow(esoHub).right() <= viewRect.right() + tolerance);
+        QTRY_VERIFY(rectInWindow(esoHub).right() <= windowWidth + tolerance);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
 };
 
 
