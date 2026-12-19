@@ -1,6 +1,7 @@
 // mmoam — one line on what it does.
 
 #include <QByteArray>
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -25,6 +26,7 @@
 #include "portalfilepicker.h"
 #include "theme.h"
 #include "translator.h"
+#include "ttcmanager.h"
 
 namespace {
 // One source of truth: QML reads Qt.application.version and --version prints
@@ -55,9 +57,17 @@ int main(int argc, char *argv[]) {
         if (argument == "--help" || argument == "-h") {
             std::cout << "Usage: mmoam [OPTIONS]\n\n"
                          "Manage Elder Scrolls Online add-ons.\n\n"
-                         "  --version   Print the version and exit\n"
-                         "  --help      Show this help and exit\n";
+                         "  --version       Print the version and exit\n"
+                         "  --help          Show this help and exit\n"
+                         "  --ttc-headless  Run the TTC price table updater without a window\n";
             return 0;
+        }
+        if (argument == "--ttc-headless") {
+            QCoreApplication app(argc, argv);
+            app.setApplicationName("mmoam");
+            TtcManager ttc;
+            if (!ttc.prepareHeadless()) return 0;
+            return app.exec();
         }
     }
 
@@ -86,6 +96,7 @@ int main(int argc, char *argv[]) {
     Installer installer(&addonIndex);
     InstalledModel installed(&addonIndex, &installer);
     BackupManager backups(&addonIndex);
+    TtcManager ttc;
     // Add-ons are installed into the folder kept in settings; connect before
     // the window opens so startup detection and later saves agree.
     installer.setAddonDir(backend.addonDir());
@@ -94,6 +105,7 @@ int main(int argc, char *argv[]) {
     installed.setAddonDir(backend.addonDir());
     backups.setAddonDir(backend.addonDir());
     backups.setBackupDir(backend.backupDir());
+    ttc.setAddonDir(backend.addonDir());
     // Restoring a SavedVariables backup reinstalls missing add-ons through
     // the same pipeline (and the same dependency dialog) as a normal install.
     backups.setReinstallRequest([&installer](const QStringList &uids) {
@@ -106,6 +118,7 @@ int main(int argc, char *argv[]) {
         installer.setAddonDir(backend.addonDir());
         installed.setAddonDir(backend.addonDir());
         backups.setAddonDir(backend.addonDir());
+        ttc.setAddonDir(backend.addonDir());
     });
     QObject::connect(&backend, &Backend::backupDirChanged, &installer, [&] {
         installer.setBackupDir(backend.backupDir());
@@ -133,6 +146,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("installer", &installer);
     engine.rootContext()->setContextProperty("installedModel", &installed);
     engine.rootContext()->setContextProperty("backupManager", &backups);
+    engine.rootContext()->setContextProperty("ttcManager", &ttc);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -166,6 +180,12 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("OMARCHY_LOOK_HELP"))
             if (auto *overlay = engine.rootObjects().constFirst()->findChild<QObject *>("help"))
                 QMetaObject::invokeMethod(overlay, "open");
+        if (qEnvironmentVariableIsSet("OMARCHY_LOOK_PTS_COPY"))
+            if (auto *dialog = engine.rootObjects().constFirst()->findChild<QObject *>("ptsCopyDialog"))
+                QMetaObject::invokeMethod(dialog, "open");
+        if (qEnvironmentVariableIsSet("OMARCHY_LOOK_PTS_SWITCH"))
+            if (auto *dialog = engine.rootObjects().constFirst()->findChild<QObject *>("ptsSwitchDialog"))
+                QMetaObject::invokeMethod(dialog, "open");
         // Details pane previews: the image is a local fixture path, never a
         // network fetch, so screenshots work offline and touch no user data.
         if (qEnvironmentVariableIsSet("OMARCHY_LOOK_DETAILS")) {

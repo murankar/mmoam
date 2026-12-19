@@ -32,6 +32,13 @@ bool moveFoldersTo(const QString &stamp, const QString &addonDir, const QStringL
 
 // SavedVariables live in the parent of AddOns, not inside it.
 QString serverDirFromAddonDir(const QString &addonDir);
+
+// Copies a whole server profile (AddOns/, SavedVariables/, AddOnSettings.txt)
+// from one server dir into a sibling (e.g. live -> pts). Never modifies the
+// source. Refuses to overwrite a non-empty destination. Error tokens:
+// "source", "exists", "copy", "rename".
+bool copyServerProfile(const QString &fromServerDir, const QString &toServerDir,
+                       QString *error = nullptr);
 QString savedVarsDir(const QString &serverDir);
 QString addOnSettingsPath(const QString &serverDir);
 QString savedVarsRoot(const QString &backupDir);

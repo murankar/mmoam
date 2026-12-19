@@ -1,10 +1,12 @@
 #include "backend.h"
 
+#include "backup.h"
 #include "filepicker.h"
 
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QEventLoopLocker>
 #include <QGuiApplication>
 #include <QFile>
 #include <QFileInfo>
@@ -72,8 +74,13 @@ void Backend::loadSettings() {
     const QJsonObject settings = QJsonDocument::fromJson(file.readAll()).object();
     m_addonDir = settings.value("addonDir").toString();
     m_backupDir = settings.value("backupDir").toString();
+    m_ptsEnabled = settings.value("ptsEnabled").toBool();
+    const QString copyDefault = settings.value("ptsCopyDefault").toString();
+    m_ptsCopyDefault = (copyDefault == "copy" || copyDefault == "skip") ? copyDefault : QString();
+    const QString switchDefault = settings.value("ptsSwitchDefault").toString();
+    m_ptsSwitchDefault = (switchDefault == "switch" || switchDefault == "stay") ? switchDefault : QString();
     m_serverDir = settings.value("serverDir").toString();
-    if (m_serverDir != "live" && m_serverDir != "liveeu")
+    if (m_serverDir != "live" && m_serverDir != "liveeu" && !(m_ptsEnabled && m_serverDir == "pts"))
         m_serverDir = "live";
     m_setupComplete = settings.value("setupComplete").toBool() && !m_addonDir.isEmpty() && !m_backupDir.isEmpty();
 }
@@ -104,6 +111,133 @@ void Backend::setServerDir(const QString &dir) {
         m_serverDir = dir;
         emit serverDirChanged();
     }
+}
+
+void Backend::setPtsEnabled(bool enabled) {
+    if (m_ptsEnabled == enabled)
+        return;
+    m_ptsEnabled = enabled;
+    emit ptsEnabledChanged();
+    if (enabled) {
+        // The pts folder only becomes a candidate once PTS is on.
+        detectEsoDirs();
+        if (m_ptsCopyDefault == "copy") {
+            if (copyToPts())
+                applyPtsSwitchRule();
+        } else if (m_ptsCopyDefault.isEmpty()) {
+            emit ptsCopyRequested();
+        }
+        return;
+    }
+    // Turning PTS off must not leave the app managing a hidden folder.
+    const QString server = backup::serverDirFromAddonDir(m_addonDir);
+    if (!m_addonDir.isEmpty() && QFileInfo(server).fileName() == QLatin1String("pts")) {
+        const QString liveAddons = QFileInfo(server).absolutePath() + QStringLiteral("/live/AddOns");
+        if (QFileInfo(liveAddons).isDir())
+            setAddonDir(liveAddons);
+    }
+    if (m_serverDir == QLatin1String("pts"))
+        setServerDir(QStringLiteral("live"));
+    detectEsoDirs();
+}
+
+void Backend::persistPtsDefaults() {
+    QDir().mkpath(m_configDir);
+    // Merge, exactly like saveSettings: the other keys must survive.
+    QJsonObject settings = QJsonDocument::fromJson(contentOf(settingsPath())).object();
+    settings.insert("ptsCopyDefault", m_ptsCopyDefault);
+    settings.insert("ptsSwitchDefault", m_ptsSwitchDefault);
+
+    QSaveFile file(settingsPath());
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return;
+    if (file.write(QJsonDocument(settings).toJson(QJsonDocument::Indented)) < 0) {
+        file.cancelWriting();
+        return;
+    }
+    file.commit();
+}
+
+bool Backend::switchToPtsFolder(bool quiet) {
+    const QString server = backup::serverDirFromAddonDir(m_addonDir);
+    const QString ptsAddons = m_addonDir.isEmpty()
+                                  ? QString()
+                                  : QFileInfo(server).absolutePath() + QStringLiteral("/pts/AddOns");
+    if (ptsAddons.isEmpty() || !QFileInfo(ptsAddons).isDir()) {
+        if (!quiet)
+            setStatusMessage(tr("No PTS folder was found."));
+        return false;
+    }
+    setAddonDir(ptsAddons);
+    setServerDir(QStringLiteral("pts"));
+    return true;
+}
+
+void Backend::applyPtsSwitchRule() {
+    if (m_ptsSwitchDefault == "switch")
+        switchToPtsFolder(true);
+    else if (m_ptsSwitchDefault.isEmpty())
+        emit ptsSwitchRequested();
+}
+
+bool Backend::copyToPts() {
+    if (m_addonDir.isEmpty()) {
+        setStatusMessage(tr("Choose an ESO add-on folder in Settings first."));
+        return false;
+    }
+    const QString server = backup::serverDirFromAddonDir(m_addonDir);
+    if (QFileInfo(server).fileName() == QLatin1String("pts")) {
+        setStatusMessage(tr("You are already using the PTS folder."));
+        return false;
+    }
+    const QString target = QFileInfo(server).absolutePath() + QStringLiteral("/pts");
+    QString token;
+    bool copied = false;
+    {
+        // A copy can take a while; the window must not quit mid-job.
+        QEventLoopLocker locker;
+        copied = backup::copyServerProfile(server, target, &token);
+    }
+    if (!copied) {
+        if (token == QLatin1String("source"))
+            setStatusMessage(tr("There was nothing to copy from the current server folder."));
+        else if (token == QLatin1String("exists"))
+            setStatusMessage(tr("The PTS folder already has add-ons. Nothing was copied."));
+        else
+            setStatusMessage(tr("Could not copy add-ons to PTS. Nothing was changed."));
+        return false;
+    }
+    setStatusMessage(tr("Copied add-ons and SavedVariables to PTS."));
+    detectEsoDirs();
+    return true;
+}
+
+void Backend::answerPtsCopy(bool copy, bool permanent) {
+    if (permanent) {
+        m_ptsCopyDefault = copy ? QStringLiteral("copy") : QStringLiteral("skip");
+        persistPtsDefaults();
+        emit ptsDefaultsChanged();
+    }
+    if (copy && copyToPts())
+        applyPtsSwitchRule();
+}
+
+void Backend::answerPtsSwitch(bool switchToPts, bool permanent) {
+    if (permanent) {
+        m_ptsSwitchDefault = switchToPts ? QStringLiteral("switch") : QStringLiteral("stay");
+        persistPtsDefaults();
+        emit ptsDefaultsChanged();
+    }
+    if (switchToPts)
+        switchToPtsFolder(false);
+}
+
+void Backend::resetPtsChoice() {
+    m_ptsCopyDefault.clear();
+    m_ptsSwitchDefault.clear();
+    persistPtsDefaults();
+    emit ptsDefaultsChanged();
 }
 
 void Backend::setFilePicker(FilePicker *picker) {
@@ -151,7 +285,10 @@ QVariantList Backend::detectEsoDirs() {
 
     QVariantList found;
     QSet<QString> seen;
-    const QStringList servers{"live", "liveeu"};
+    QStringList servers{"live", "liveeu"};
+    // The PTS folder is only offered while the user manages PTS.
+    if (m_ptsEnabled)
+        servers << "pts";
     for (const QString &base : esoBases) {
         for (const QString &server : servers) {
             const QString addonDir = base + "/" + server + "/AddOns";
@@ -198,7 +335,11 @@ bool Backend::saveSettings(const QString &addonDir, const QString &backupDir, co
         setStatusMessage(tr("Choose a backup folder."));
         return false;
     }
-    if (serverDirLabel != "live" && serverDirLabel != "liveeu") {
+    if (serverDirLabel == "pts" && !m_ptsEnabled) {
+        setStatusMessage(tr("Enable PTS before choosing the PTS server folder."));
+        return false;
+    }
+    if (serverDirLabel != "live" && serverDirLabel != "liveeu" && serverDirLabel != "pts") {
         setStatusMessage(tr("Choose live or liveeu as the server folder."));
         return false;
     }
@@ -215,6 +356,7 @@ bool Backend::saveSettings(const QString &addonDir, const QString &backupDir, co
     settings.insert("backupDir", QDir::cleanPath(backupDir));
     settings.insert("serverDir", serverDirLabel);
     settings.insert("setupComplete", true);
+    settings.insert("ptsEnabled", m_ptsEnabled);
 
     QSaveFile file(settingsPath());
     file.setDirectWriteFallback(false);
@@ -272,6 +414,8 @@ QString Backend::savedVariablesDir() const {
 }
 
 QString Backend::serverLabel(const QString &dir) const {
+    if (dir == QLatin1String("pts"))
+        return tr("PTS");
     return dir == QLatin1String("liveeu") ? tr("Live EU") : tr("Live NA");
 }
 

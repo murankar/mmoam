@@ -13,8 +13,8 @@ SavedVariables. Version 0.1.0.
 
 MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0.
 
-v1 is ESO-only. A World of Warcraft profile is planned as the second game, and
-a Tamriel Trade Centre price-table helper is deferred; see [Roadmap](#roadmap).
+v1 is ESO-only. A World of Warcraft profile is planned as the second game; see
+[Roadmap](#roadmap).
 
 ## Features
 
@@ -59,9 +59,12 @@ dialog is answered.
 ### Installed
 
 Lists every folder in AddOns, merging folders that share one catalog `UIDir`.
-"Updates only" narrows the list to releases that differ from mmoui's
-`UIVersion`. `U` updates the selected add-on, `Delete` asks before backing up
-and removing it, `Return` updates all. Missing dependencies get a badge and an
+Add-ons installed by other managers (such as Minion) are tracked like any
+other: folders with no catalog UID appear as ordinary unknown-source rows with
+no special indicator, and can be refreshed, updated and removed. "Updates
+only" narrows the list to releases that differ from mmoui's `UIVersion`. `U`
+updates the selected add-on, `Delete` asks before backing up and removing it,
+`Return` updates all. Missing dependencies get a badge and an
 Install dependencies action. Clicking a row (or `D`) opens the same details
 pane: it prefers catalog data when the folder matches a UID, and otherwise
 shows only the local manifest's Description, with no image.
@@ -88,14 +91,50 @@ a Copy button.
 ### Settings, About, shortcuts
 
 Settings detects ESO folders under Steam/Wine locations (shown as **Live NA**
-for `live` and **Live EU** for `liveeu`), edits the AddOns, backup and server
-folders, and saves atomically. Its **Key bindings** section lists every action;
-**Rebind** captures a new combination (Escape cancels), conflicts are refused
-with an explanation, and **Reset**/**Reset all** restore defaults. Changes are
-saved to `settings.json` at once and take effect without a restart. The About
-view shows the attribution, version and a site link; `A` opens the About
-dialog. `?` opens the shortcut overlay. `--version` prints `mmoam 0.1.0` and
+for `live`, **Live EU** for `liveeu`, and **PTS** for `pts` once **Enable PTS**
+is on; the switch is off by default), edits the AddOns, backup and server
+folders, and saves atomically. With **Enable PTS** on, the sibling `pts` folder
+is offered in the server combo and `pts/AddOns`, `pts/SavedVariables` and
+`pts/AddOnSettings.txt` are managed exactly like `live`/`liveeu`; turning the
+switch off falls back to the `live` server folder. Until a permanent choice
+exists, enabling PTS asks whether to copy the current add-ons, `SavedVariables`
+and `AddOnSettings.txt` into `pts` — the current folder is never modified, and
+a non-empty `pts` folder is never overwritten — then, after a successful copy,
+whether to switch the app to PTS. Both dialogs have a **Make this a permanent
+choice (undo in Settings)** checkbox that stores the answer immediately and
+applies it silently on later enables; **Reset PTS choice** (shown only when a
+permanent choice exists) restores the prompts. Its **Key bindings** section
+lists every action; **Rebind** captures a new combination (Escape cancels),
+conflicts are refused with an explanation, and **Reset**/**Reset all** restore
+defaults. Changes are saved to `settings.json` at once and take effect without
+a restart. The About view shows the attribution, version and a site link; `A`
+opens the About dialog. `?` opens the shortcut overlay. `7` opens the TTC view
+directly (also rebindable as *Go to TTC*). `--version` prints `mmoam 0.1.0` and
 `--help` prints usage; neither needs a display.
+
+### TTC
+
+The sidebar's **TTC** section (index 6, shortcut `7`) keeps Tamriel Trade
+Centre price tables fresh. Controls sit at the top: **Mode** (Off / While MMO
+Addon Manager is open / Persistent), update interval in seconds (default 1),
+auto-off hours (default 6, 0 = never), region (NA / EU / NA and EU) and
+**Update now**. The updater downloads price tables from the public TTC
+endpoints for the selected region, extracts only `PriceTable*.lua` entries
+(strict allowlist), atomically replaces them inside
+`<AddOns>/TamrielTradeCentre/`, and refuses to run while ESO is running. It
+never touches add-on source files, `Client/` or SavedVariables. The bottom of
+the view shows the service state, status message and a read-only log pane.
+
+Persistent mode uses the systemd user service `mmoam-ttc.service`
+(`share/mmoam-ttc.service`, installed to
+`${CMAKE_INSTALL_LIBDIR}/systemd/user`) running `mmoam --ttc-headless` without
+a window or display. The on/off control uses `systemctl --user` (no sudo).
+Auto-off stops the service after the configured hours; opening mmoam touches a
+heartbeat that resets the deadline. If the service was stopped when mmoam
+opens, it shows as off and is not silently restarted. The updater is a
+clean-room implementation from public TTC formats only; it does not use the
+community `Linux_Tamriel_Trade_Center.sh` script, which remains unmodified and
+keeps working.
 
 ## Focus and navigation
 
@@ -168,14 +207,17 @@ the settings directory, `XDG_CACHE_HOME` relocates `~/.cache/mmoam` and
 Dependencies: Qt 6 (Core, Network, Concurrent, Qml, Quick, QuickControls2,
 DBus, Svg, Wayland), libarchive and CMake, plus a C++ compiler and make from
 `base-devel`. The offscreen tests need a real font, listed as `noto-fonts` in
-`checkdepends`.
+`checkdepends`. CMake also installs the TTC persistent-mode user unit
+(`share/mmoam-ttc.service`) into `${CMAKE_INSTALL_LIBDIR}/systemd/user`; it is
+enabled per user with `systemctl --user`, no sudo.
 
 ## Files and settings
 
 | Location | Contents |
 | --- | --- |
-| `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`) and `setupComplete`. Written atomically; nothing is applied without Save. |
+| `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`/`pts`), `setupComplete`, `ptsEnabled` (off by default) and the PTS dialog defaults `ptsCopyDefault` (`copy`/`skip`/empty) and `ptsSwitchDefault` (`switch`/`stay`/empty), written as soon as a dialog's permanent-choice box is ticked. TTC keys: `ttcMode` (`off`/`whileOpen`/`persistent`), `ttcIntervalSeconds` (default 1), `ttcAutoOffHours` (default 6, 0 = never) and `ttcRegion` (`na`/`eu`/`both`). Written atomically; the rest is applied only on Save. |
 | `~/.cache/mmoam/` | `index.json`, `categories.json`, `details/<UID>.json` and `downloads/<UID>.zip`; the catalog is considered stale after 24 hours. |
+| `~/.local/state/mmoam/ttc.log` | TTC updater log; its sibling `ttc-heartbeat` records the last time mmoam was open so persistent mode can auto-off after `ttcAutoOffHours` without activity. |
 | `<backupDir>/savedvars/<epoch-ms>/` | `SavedVariables/` (the whole tree), `AddOnSettings.txt` and `manifest.json` with the UTC time, server directory, owning add-ons and unmapped files. |
 | `<backupDir>/addons/<epoch-ms>/` | The backed-up `<folder>/` trees plus `manifest.json` with UID, folders, kind (`update` or `remove`) and UTC time. |
 
@@ -202,7 +244,7 @@ content pane to the sidebar.
 | `D` | Show/hide add-on details (changeable) | Global |
 | `Up` / `Down` / `Enter` (row selection) | Move the list selection / open details | Browse, Installed |
 | `Escape` | Back to sidebar (also cancels dialogs) | Global |
-| `1`–`6` | Browse / Installed / Backups / Settings / About / Help (silent) | Global |
+| `1`–`7` | Browse / Installed / Backups / Settings / About / Help / TTC (silent) | Global |
 | `Space` (Browse) | Toggle selection | Browse |
 | `Return` (Browse) | Install selected add-ons | Browse |
 | `Ctrl+R` (Browse) | Refresh the catalog | Browse |
@@ -219,7 +261,9 @@ content pane to the sidebar.
 ## Backups and restore
 
 "Back up now" (`B`) copies the whole `<server>/SavedVariables` folder and
-`AddOnSettings.txt` into a new, never-overwritten dated directory. The
+`AddOnSettings.txt` into a new, never-overwritten dated directory. `<server>`
+follows the configured AddOns folder, so with PTS selected both backup and
+restore target `pts/SavedVariables` and `pts/AddOnSettings.txt`. The
 manifest maps each add-on's declared `SavedVariables` /
 `SavedVariablesPerCharacter` names to files in the snapshot and records files
 that match no add-on. The copy runs on a worker thread.
@@ -240,19 +284,23 @@ backed up before the saved folders are copied back.
   browse and install, add-on details panes, Installed view with update
   detection, dependency resolver, SavedVariables and add-on backups with
   restore, Help view, customizable keybindings, dependency-aware removal,
-  packaging and docs.
-- **`pts` server:** only `live` and `liveeu` are managed; a `pts` folder is
-  left untouched.
+  optional PTS server support, native TTC price-table updater, packaging and
+  docs.
 - **World of Warcraft** as a second game profile alongside ESO.
-- **TTC price-table helper** — showing Tamriel Trade Centre prices in the add-on
-  details — is deferred until the game profiles are in place.
 - **Enable/disable add-ons** by editing `AddOnSettings.txt` from the Installed
   view, instead of only installing and removing folders.
 - **KDE/GNOME theming:** outside Omarchy there is no theme file to follow, so
   the app uses its dark fallback palette with the `#FFD60A` accent; it does not
   read KDE or GNOME color schemes.
-- **Other distributions:** apt, dnf, zypper and Nix packages after the Arch
-  recipe is stable.
+- **Other distributions and package formats:** Arch/pacman stays the only
+  supported format for now; planned after the Arch recipe is stable are `.deb`
+  and `.rpm` (e.g. via CMake CPack or nfpm), Flatpak — the recommended path
+  for Bazzite and other immutable systems such as Silverblue, Kinoite, Aurora
+  and Bluefin — optionally AppImage as a universal fallback, and Nix
+  packages. On immutable systems, persistent TTC mode would run a systemd
+  user unit from `~/.config/systemd/user` whose `ExecStart` is
+  `flatpak run --command=mmoam <app-id> --ttc-headless`, and the Flatpak needs
+  filesystem access to the ESO AddOns path.
 
 ## Attribution and license
 

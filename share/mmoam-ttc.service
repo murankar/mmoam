@@ -1,0 +1,12 @@
+[Unit]
+Description=MMO Addon Manager TTC price table updater
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/mmoam --ttc-headless
+Restart=on-failure
+Nice=10
+
+[Install]
+WantedBy=default.target

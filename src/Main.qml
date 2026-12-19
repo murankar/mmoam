@@ -26,11 +26,13 @@ ApplicationWindow {
         { name: qsTr("Backups"), index: 2 },
         { name: qsTr("Help"), index: 3 },
         { name: qsTr("Settings"), index: 4 },
-        { name: qsTr("About"), index: 5 }
+        { name: qsTr("About"), index: 5 },
+        { name: qsTr("TTC"), index: 6 }
     ]
     // Dialogs swallow keys themselves; search fields only quiet single-key
     // shortcuts. Escape still works while a search field has the keyboard.
     readonly property bool dialogOpen: dependencyDialog.opened || firstRun.opened || aboutDialog.opened
+                                       || ptsCopyDialog.opened || ptsSwitchDialog.opened
                                        || help.opened || (win.section === 1 && installedPage.dialogOpen)
                                        || (win.section === 2 && backupsPage.dialogOpen)
     readonly property bool typing: addonField.activeFocus || backupField.activeFocus || win.dialogOpen
@@ -44,7 +46,19 @@ ApplicationWindow {
 
     function save() {
         backend.saveSettings(addonField.text, backupField.text,
-                             serverCombo.currentIndex === 1 ? "liveeu" : "live")
+                             serverDirForIndex(serverCombo.currentIndex))
+    }
+    // The server combo and save() share one index <-> value mapping so a PTS
+    // index can never be written as "live" by accident.
+    function serverIndexFor(dir) {
+        if (dir === "pts") return 2
+        if (dir === "liveeu") return 1
+        return 0
+    }
+    function serverDirForIndex(index) {
+        if (index === 2) return "pts"
+        if (index === 1) return "liveeu"
+        return "live"
     }
 
     function focusSidebar() { sidebarFocus.forceActiveFocus() }
@@ -59,6 +73,7 @@ ApplicationWindow {
         case 2: backupsPage.focusContent(); break
         case 3: helpPage.focusContent(); break
         case 4: addonField.forceActiveFocus(); break
+        case 6: ttcPage.focusContent(); break
         default: aboutFocus.forceActiveFocus(); break
         }
     }
@@ -88,6 +103,17 @@ ApplicationWindow {
                 dependencyDialog.close()
         }
     }
+    // The backend asks once when PTS is enabled and again after a copy; the
+    // answers live in the dialogs below.
+    Connections {
+        target: backend
+        function onPtsCopyRequested() { ptsCopyDialog.open() }
+        function onPtsSwitchRequested() { ptsSwitchDialog.open() }
+        // Re-sync the combo when the folder changes from anywhere (PTS
+        // switch, toggle fallback), since a user pick breaks its binding.
+        function onServerDirChanged() { serverCombo.currentIndex = win.serverIndexFor(backend.serverDir) }
+        function onPtsEnabledChanged() { ptsEnabledSwitch.checked = backend.ptsEnabled }
+    }
 
     // Every key is read from the registry, so rebinding takes effect at once.
     Shortcut { sequence: keyBindings.sequences["quit"]; enabled: !win.typing; onActivated: Qt.quit() }
@@ -98,6 +124,8 @@ ApplicationWindow {
         onActivated: {
             if (dependencyDialog.opened) installer.cancelConfirmation()
             else if (firstRun.opened) firstRun.close()
+            else if (ptsCopyDialog.opened) ptsCopyDialog.close()
+            else if (ptsSwitchDialog.opened) ptsSwitchDialog.close()
             else if (aboutDialog.opened) aboutDialog.close()
             else if (help.opened) help.close()
             else if (addonDetails.open) {
@@ -129,6 +157,7 @@ ApplicationWindow {
     Shortcut { sequence: keyBindings.sequences["goSettings"]; enabled: !win.typing; onActivated: win.openSection(4) }
     Shortcut { sequence: keyBindings.sequences["goAbout"]; enabled: !win.typing; onActivated: win.openSection(5) }
     Shortcut { sequence: keyBindings.sequences["goHelp"]; enabled: !win.typing; onActivated: win.openSection(3) }
+    Shortcut { sequence: keyBindings.sequences["goTtc"]; enabled: !win.typing; onActivated: win.openSection(6) }
 
     Shortcut { sequence: keyBindings.sequences["backUpNow"]; enabled: win.section === 2 && !win.typing && !backupManager.busy; onActivated: backupsPage.backUpNow() }
     Shortcut { sequence: keyBindings.sequences["toggleSelection"]; enabled: win.section === 0 && !win.typing; onActivated: browsePage.toggleCurrent() }
@@ -427,6 +456,38 @@ ApplicationWindow {
                                     Item { Layout.fillWidth: true }
                                 }
 
+                                // PTS is opt-in: enabling it offers a one-time
+                                // copy into the sibling pts folder.
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 8
+                                    spacing: 4
+                                    Switch {
+                                        id: ptsEnabledSwitch
+                                        objectName: "ptsEnabledSwitch"
+                                        text: qsTr("Enable PTS")
+                                        checked: backend.ptsEnabled
+                                        // checkedChanged also covers Switch.toggle()
+                                        // (which does not emit toggled()).
+                                        onCheckedChanged: backend.ptsEnabled = checked
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.Wrap
+                                        text: qsTr("Manage add-ons in the Public Test Server folder as well as live.")
+                                        color: theme.colors.muted || theme.foreground
+                                        font.pixelSize: 12
+                                    }
+                                    Button {
+                                        objectName: "ptsResetChoiceButton"
+                                        visible: backend.ptsCopyDefault !== "" || backend.ptsSwitchDefault !== ""
+                                        text: qsTr("Reset PTS choice")
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        onClicked: backend.resetPtsChoice()
+                                    }
+                                }
+
                                 Label {
                                     Layout.fillWidth: true
                                     text: qsTr("Server folder")
@@ -436,9 +497,11 @@ ApplicationWindow {
                                     id: serverCombo
                                     objectName: "serverCombo"
                                     Layout.fillWidth: true
-                                    model: [qsTr("Live NA"), qsTr("Live EU")]
-                                    currentIndex: backend.serverDir === "liveeu" ? 1 : 0
-                                    onActivated: backend.serverDir = index === 1 ? "liveeu" : "live"
+                                    model: backend.ptsEnabled
+                                           ? [qsTr("Live NA"), qsTr("Live EU"), qsTr("PTS")]
+                                           : [qsTr("Live NA"), qsTr("Live EU")]
+                                    currentIndex: win.serverIndexFor(backend.serverDir)
+                                    onActivated: backend.serverDir = win.serverDirForIndex(index)
                                     Material.roundedScale: theme.radius
                                 }
 
@@ -688,6 +751,16 @@ ApplicationWindow {
                                 onClicked: aboutDialog.open()
                             }
                             Item { Layout.fillHeight: true }
+                        }
+                    }
+
+                    // TTC: Tamriel Trade Centre updater controls and output.
+                    Item {
+                        id: ttcPage
+                        function focusContent() { ttc.focusContent() }
+                        TtcView {
+                            id: ttc
+                            anchors.fill: parent
                         }
                     }
                 }
@@ -999,22 +1072,167 @@ ApplicationWindow {
             // bottom button row, even in a small window.
             Item { Layout.preferredHeight: 20 }
         }
-        footer: RowLayout {
+        footer: Item {
+            implicitHeight: aboutFooter.implicitHeight + 20
+            RowLayout {
+                id: aboutFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 12
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Button {
+                    text: qsTr("Open website")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: backend.openWebsite()
+                }
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Close")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: aboutDialog.close()
+                }
+            }
+        }
+    }
+
+    // PTS offer after enabling the toggle. Skipping or copying is remembered
+    // only when the permanent checkbox is ticked.
+    Dialog {
+        id: ptsCopyDialog
+        objectName: "ptsCopyDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("Copy add-ons to PTS?")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
+        Material.roundedScale: theme.radius
+        implicitWidth: 520
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        ColumnLayout {
             spacing: 12
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
-            Button {
-                text: qsTr("Open website")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: backend.openWebsite()
+            Label {
+                Layout.preferredWidth: 470
+                Layout.maximumWidth: 470
+                wrapMode: Text.Wrap
+                text: qsTr("Do you want to copy your current add-ons and SavedVariables to the PTS folder? Your current server folder is left unchanged.")
             }
+            CheckBox {
+                id: ptsCopyPermanent
+                objectName: "ptsCopyPermanent"
+                text: qsTr("Make this a permanent choice (undo in Settings)")
+            }
+        }
+        footer: RowLayout {
+            spacing: 8
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
             Item { Layout.fillWidth: true }
             Button {
-                text: qsTr("Close")
+                objectName: "ptsCopySkipButton"
+                text: qsTr("Skip")
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
-                onClicked: aboutDialog.close()
+                onClicked: {
+                    backend.answerPtsCopy(false, ptsCopyPermanent.checked)
+                    ptsCopyDialog.close()
+                }
+            }
+            Button {
+                id: ptsCopyConfirmButton
+                objectName: "ptsCopyConfirmButton"
+                text: qsTr("Copy")
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    backend.answerPtsCopy(true, ptsCopyPermanent.checked)
+                    ptsCopyDialog.close()
+                }
+                contentItem: Label {
+                    text: ptsCopyConfirmButton.text
+                    font: ptsCopyConfirmButton.font
+                    color: theme.accent
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+        }
+    }
+
+    // Asked after a successful copy, unless a permanent switch choice exists.
+    Dialog {
+        id: ptsSwitchDialog
+        objectName: "ptsSwitchDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("Switch to PTS?")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
+        Material.roundedScale: theme.radius
+        implicitWidth: 520
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        ColumnLayout {
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Label {
+                Layout.preferredWidth: 470
+                Layout.maximumWidth: 470
+                wrapMode: Text.Wrap
+                text: qsTr("Your add-ons are now in the PTS folder. Switch MMO Addon Manager to PTS?")
+            }
+            CheckBox {
+                id: ptsSwitchPermanent
+                objectName: "ptsSwitchPermanent"
+                text: qsTr("Make this a permanent choice (undo in Settings)")
+            }
+        }
+        footer: RowLayout {
+            spacing: 8
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Item { Layout.fillWidth: true }
+            Button {
+                objectName: "ptsSwitchStayButton"
+                text: qsTr("Stay on current server")
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    backend.answerPtsSwitch(false, ptsSwitchPermanent.checked)
+                    ptsSwitchDialog.close()
+                }
+            }
+            Button {
+                id: ptsSwitchConfirmButton
+                objectName: "ptsSwitchConfirmButton"
+                text: qsTr("Switch to PTS")
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    backend.answerPtsSwitch(true, ptsSwitchPermanent.checked)
+                    ptsSwitchDialog.close()
+                }
+                contentItem: Label {
+                    text: ptsSwitchConfirmButton.text
+                    font: ptsSwitchConfirmButton.font
+                    color: theme.accent
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
         }
     }

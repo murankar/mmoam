@@ -17,6 +17,9 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList candidates READ candidates NOTIFY candidatesChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
     Q_PROPERTY(QString savedVariablesDir READ savedVariablesDir NOTIFY addonDirChanged)
+    Q_PROPERTY(bool ptsEnabled READ ptsEnabled WRITE setPtsEnabled NOTIFY ptsEnabledChanged)
+    Q_PROPERTY(QString ptsCopyDefault READ ptsCopyDefault NOTIFY ptsDefaultsChanged)
+    Q_PROPERTY(QString ptsSwitchDefault READ ptsSwitchDefault NOTIFY ptsDefaultsChanged)
 
 public:
     // Tests pass a temp config dir and a temp home, never the user's own.
@@ -29,10 +32,16 @@ public:
     QVariantList candidates() const { return m_candidates; }
     QString statusMessage() const { return m_statusMessage; }
     QString savedVariablesDir() const;
+    bool ptsEnabled() const { return m_ptsEnabled; }
+    QString ptsCopyDefault() const { return m_ptsCopyDefault; }
+    QString ptsSwitchDefault() const { return m_ptsSwitchDefault; }
 
     void setAddonDir(const QString &dir);
     void setBackupDir(const QString &dir);
     void setServerDir(const QString &dir);
+    // Turning PTS on offers the one-time copy; turning it off falls back to
+    // live so the app never keeps managing a folder the user hid.
+    void setPtsEnabled(bool enabled);
 
     // The real portal picker in the app, a fake one in the tests.
     void setFilePicker(FilePicker *picker);
@@ -50,6 +59,11 @@ public:
     Q_INVOKABLE QString serverLabel(const QString &dir) const;
     // The Help view copies read-only paths to the clipboard through the backend.
     Q_INVOKABLE void copyToClipboard(const QString &text);
+    // Copies the current server profile into its sibling pts folder, once.
+    Q_INVOKABLE bool copyToPts();
+    Q_INVOKABLE void answerPtsCopy(bool copy, bool permanent);
+    Q_INVOKABLE void answerPtsSwitch(bool switchToPts, bool permanent);
+    Q_INVOKABLE void resetPtsChoice();
 
 signals:
     void addonDirChanged();
@@ -58,11 +72,20 @@ signals:
     void setupCompleteChanged();
     void candidatesChanged();
     void statusMessageChanged();
+    void ptsEnabledChanged();
+    void ptsDefaultsChanged();
+    void ptsCopyRequested();
+    void ptsSwitchRequested();
 
 private:
     QString settingsPath() const;
     void loadSettings();
     void setStatusMessage(const QString &message);
+    // Writes the PTS defaults on their own so a dialog answer survives even
+    // when the user never presses Save.
+    void persistPtsDefaults();
+    bool switchToPtsFolder(bool quiet);
+    void applyPtsSwitchRule();
 
     enum class PickTarget { None, Addons, Backup };
 
@@ -72,6 +95,9 @@ private:
     QString m_backupDir;
     QString m_serverDir = QStringLiteral("live");
     bool m_setupComplete = false;
+    bool m_ptsEnabled = false;
+    QString m_ptsCopyDefault;
+    QString m_ptsSwitchDefault;
     QVariantList m_candidates;
     QString m_statusMessage;
     FilePicker *m_filePicker = nullptr;

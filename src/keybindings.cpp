@@ -29,6 +29,7 @@ const ActionDef kActions[] = {
     {"goSettings", "4", "global"},
     {"goAbout", "5", "global"},
     {"goHelp", "6", "global"},
+    {"goTtc", "7", "global"},
     {"backToSidebar", "Escape", "global"},
     {"focusContent", "Ctrl+Right", "global"},
     {"toggleSelection", "Space", "browse"},
@@ -112,6 +113,7 @@ QString KeyBindings::nameFor(const QString &id) const {
     if (id == QLatin1String("goSettings")) return tr("Go to Settings");
     if (id == QLatin1String("goAbout")) return tr("Go to About");
     if (id == QLatin1String("goHelp")) return tr("Go to Help");
+    if (id == QLatin1String("goTtc")) return tr("Go to TTC");
     if (id == QLatin1String("backToSidebar")) return tr("Back to sidebar");
     if (id == QLatin1String("focusContent")) return tr("Focus content");
     if (id == QLatin1String("toggleSelection")) return tr("Toggle selection");

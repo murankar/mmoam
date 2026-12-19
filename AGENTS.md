@@ -24,11 +24,11 @@ the checked-out code at HEAD.
 
 ## 2. Current status (verified at HEAD)
 
-- Branch `master`, HEAD `24cafdf` ("Add add-on details pane with BBCode
-  conversion"), clean working tree at the time of writing.
-- `bin/test` is green: 1/1 CTest target (`mmoam_tests`, offscreen, ~11 s).
-  `makepkg -f` builds `mmoam-0.1.0-1-x86_64.pkg.tar.zst`, and this VM has the
-  package installed: `pacman -Q mmoam` → `mmoam 0.1.0-1`.
+- Branch `master`, HEAD `d463365` ("Add PTS server support and native TTC
+  price-table updater"); the working tree is clean.
+- `bin/test` is green offscreen. `makepkg -f` builds
+  `mmoam-0.1.0-1-x86_64.pkg.tar.zst`, and this VM has the package installed:
+  `pacman -Q mmoam` → `mmoam 0.1.0-1`.
 - The repo was developed on this VM (`uri@192.168.1.41`) and cloned to the
   desktop host **Uri-Desktop (192.168.1.194)**. The desktop has the real ESO
   install; the VM does not, so tests here use fake homes and zip fixtures.
@@ -42,6 +42,9 @@ the checked-out code at HEAD.
 bin/build                       # cmake -S . -B build -DCMAKE_BUILD_TYPE=Release; cmake --build build
 bin/test                        # build + ctest, offscreen
 bin/test -V                     # show every Qt test function as it runs
+./build/mmoam --ttc-headless    # TTC updater without a window/display (persistent service entry)
+systemctl --user status mmoam-ttc.service   # persistent TTC service state
+journalctl --user -u mmoam-ttc.service      # service logs; updater also logs to ~/.local/state/mmoam/ttc.log
 /usr/lib/qt6/bin/qmllint --unqualified disable src/*.qml
 makepkg -f                      # rebuild the package in place
 makepkg -si                     # build + install (desktop needs a sudo password; VM sudo is passwordless)
@@ -93,17 +96,21 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   `dependencyresolver` (transitive `DependsOn` walk), `manifest` (addon `.txt`
   parser, version compare), `installedmodel` (installed scan, updates, badges),
   `backup` (snapshot layout and restore), `backupmanager` (worker jobs, ESO
-  guard), `addondetails` (lazy details model/cache), `bbcode` (ESOUI BBCode →
+  guard), `ttcmanager` (TTC price-table download/allowlist replace, persistent
+  service, heartbeat/auto-off, log), `addondetails` (lazy details model/cache),
+  `bbcode` (ESOUI BBCode →
   plain text), `keybindings` (action registry, persistence, conflicts),
   `portalfilepicker` + `filepicker.h` (XDG portal folder picker + fallback),
   `theme` (live palette/window rounding), `translator` (live locale, catalogs).
 - QML views: `Main.qml` (shell, sidebar, settings/about dialogs, shortcuts),
   `BrowseView.qml`, `InstalledView.qml`, `BackupsView.qml`, `HelpView.qml`,
-  shared `AddonDetailsPane.qml`.
+  `TtcView.qml`, shared `AddonDetailsPane.qml`.
 - `tests/mmoam_tests.cpp` — Qt Test suite: temp dirs, fake homes, local
   `QTcpServer`, real zips written with libarchive.
 - `src/i18n/en.json`, `src/i18n/da.json` — 234 source strings, kept in sync by tests.
-- `share/mmoam.desktop`, `share/mmoam.svg` — launcher entry and icon.
+- `share/mmoam.desktop`, `share/mmoam.svg`, `share/mmoam-ttc.service` — launcher
+  entry, icon and TTC persistent-mode systemd user unit (installed to
+  `${CMAKE_INSTALL_LIBDIR}/systemd/user`).
   `PKGBUILD` — Arch recipe (checkout is the source, `.makepkg/` is build dir).
   `bin/build`, `bin/test` — dev scripts. `CMakeLists.txt`, `LICENSE`,
   `README.md`, `.github/workflows/test.yml` (Arch container, unprivileged user,
@@ -120,8 +127,12 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   guard).
 - **Installed / updates**: merges folders sharing a catalog `UIDir`;
   tokenized numeric version compare (`manifest::sameVersion`) detects updates
-  against mmoui's `UIVersion`. Updates are always explicit (`U`, `Return` for
-  all) — there are no auto-updates. Removal asks first and backs up first.
+  against mmoui's `UIVersion`. All non-hidden AddOns folders are tracked
+  whichever manager installed them; folders with no catalog UID (e.g.
+  Minion-installed) appear as ordinary unknown-source rows with no indicator
+  and can be refreshed, updated and removed. Updates are always explicit (`U`,
+  `Return` for all) — there are no auto-updates. Removal asks first and backs up
+  first.
 - **Dependency resolver**: after unzip, reads `DependsOn` from the manifest;
   matches installed folder first, then title, then catalog `UIDir`/name;
   supports `>=` / `~` constraints (`manifest::satisfies`) and walks transitively
@@ -151,15 +162,38 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   `settings.json → keyBindings`; conflict refusal, Reset / Reset all, live
   effect. `Ctrl+Right` is the rebindable "Focus content" action; `Escape`
   returns focus to the sidebar.
-- **First-launch setup gate** (`setupComplete`), **Live NA** / **Live EU**
-  labels for `live` / `liveeu`.
+- **First-launch setup gate** (`setupComplete`), **Live NA** / **Live EU** /
+  **PTS** labels for `live` / `liveeu` / `pts`.
+- **PTS support** (`pts/`): **Enable PTS** switch (default off) makes the
+  sibling `pts` folder a server candidate. With no permanent choice yet, the
+  first enable prompts to copy the current add-ons, `SavedVariables` and
+  `AddOnSettings.txt` into `pts` (source untouched; refuses a non-empty `pts`)
+  and then, after a successful copy, whether to switch the app to PTS. Both
+  prompts have a "Make this a permanent choice (undo in Settings)" checkbox
+  persisted immediately (`ptsCopyDefault`, `ptsSwitchDefault`); **Reset PTS
+  choice** clears them. Disabling while on PTS falls back to `live`;
+  `pts/AddOns` and `pts/SavedVariables` are managed like `live`/`liveeu`, and
+  backup/restore follow the configured AddOns folder.
+- **TTC updater** (`ttcmanager`, sidebar section 6, shortcut `7`): clean-room
+  from public TTC formats only (never ports `Linux_Tamriel_Trade_Center.sh`,
+  which stays unmodified and working). Downloads NA/EU price tables, extracts
+  only `PriceTable*.lua` (strict allowlist), atomically replaces them under
+  `<AddOns>/TamrielTradeCentre/`, refuses while ESO is running, and never
+  touches addon source, `Client/` or SavedVariables. Modes Off / While open /
+  Persistent; interval (default 1 s), auto-off hours (default 6, 0 = never),
+  region (NA/EU/both), Update now, service state/status and read-only log.
+  Persistent mode runs `share/mmoam-ttc.service` → `mmoam --ttc-headless` via
+  `systemctl --user` (no sudo); auto-off stops the service after the configured
+  time, opening mmoam touches a heartbeat resetting the deadline, and a stopped
+  service shows off without being silently restarted.
 
 ## 6. Data / paths
 
 | Location | Contents |
 | --- | --- |
-| `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`), `setupComplete`, `keyBindings`; written atomically (QSaveFile). `MMOAM_CONFIG_DIR` overrides the directory. |
+| `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`/`pts`), `setupComplete`, `keyBindings`, `ptsEnabled`, `ptsCopyDefault` (`copy`/`skip`/`""`), `ptsSwitchDefault` (`switch`/`stay`/`""`), `ttcMode` (`off`/`whileOpen`/`persistent`), `ttcIntervalSeconds` (default 1), `ttcAutoOffHours` (default 6, 0 = never), `ttcRegion` (`na`/`eu`/`both`); written atomically (QSaveFile). The PTS defaults are persisted on their own as soon as a dialog's permanent choice is made; TTC keys persist immediately on change. `MMOAM_CONFIG_DIR` overrides the directory. |
 | `~/.cache/mmoam/` | Default `QStandardPaths::CacheLocation`: `index.json`, `categories.json`, `details/<UID>.json`, `downloads/<UID>.zip`; catalog considered stale after 24 h (`kMaxAgeMs` in `addonindex.h`), and a failed refresh keeps the cached catalog. No dedicated `images/` dir: image URLs come from the cached details JSON and are loaded by QML with an app-icon fallback. `XDG_CACHE_HOME` relocates this tree. |
+| `~/.local/state/mmoam/` | `ttc.log` (TTC updater log) and `ttc-heartbeat` (touched when mmoam opens; persistent-mode auto-off stops the service after `ttcAutoOffHours` without activity). `MMOAM_STATE_DIR` overrides the directory. |
 | `<backupDir>/savedvars/<epoch-ms>/` | Whole `SavedVariables/`, `AddOnSettings.txt`, `manifest.json` (UTC time, server, owning add-ons, unmapped files). |
 | `<backupDir>/addons/<epoch-ms>/` | Backed-up folders plus `manifest.json` (UID, folders, kind, UTC time). |
 
@@ -169,8 +203,8 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 - Real Steam ESO layout on the desktop:
   `~/.local/share/Steam/steamapps/compatdata/306130/pfx/drive_c/users/steamuser/Documents/Elder Scrolls Online/live/`
   with `AddOns/`, `SavedVariables/` (inside `live/`, beside `AddOns`) and
-  `AddOnSettings.txt`. `liveeu` = Live EU. A `pts/` folder exists on the
-  desktop but is unsupported/untouched.
+  `AddOnSettings.txt`. `liveeu` = Live EU. A sibling `pts/` folder is offered
+  as **PTS** only while **Enable PTS** is on.
 - Detection: Steam `libraryfolders.vdf` (libraries may be on other disks),
   then a Wine `My Documents` / `Documents` fallback.
 
@@ -182,7 +216,12 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   writes; `qsTr` / `tr` with `en.json` + `da.json` kept in sync (tests check
   both catalogs); use `theme.radius` / `Material.roundedScale` for rounding.
 - Single-key shortcuts are muted while a text field/dialog has focus; number
-  shortcuts `1`–`6` work silently but are not advertised on the sidebar.
+  shortcuts `1`–`7` work silently but are not advertised on the sidebar.
+- TTC is a clean-room implementation from public TTC formats only: never port
+  or copy code from the third-party `Linux_Tamriel_Trade_Center.sh` script
+  (leave it unmodified). The persistent TTC service runs headless via
+  `mmoam --ttc-headless`, with no window or display; control it with
+  `systemctl --user` (no sudo).
 - Never run the GUI window from an agent shell — use the offscreen harness in
   §3. On the VM, RHI aborts offscreen; the harness's software fallback is
   normal.
@@ -214,16 +253,17 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 
 - **World of Warcraft** as a second game profile (introduce a `GameProfile`
   abstraction alongside ESO) — prerequisite for other game work.
-- **TTC price-table helper** for details pane, after game profiles. Community
-  Linux workaround: with the game closed, download
-  `https://us.tamrieltradecentre.com/download/PriceTable` (or `eu`) and unzip
-  into the TTC addon folder; `Client.exe` needs .NET/Wine and uploading can be
-  done via TTC's web client using `SavedVariables/TamrielTradeCentre.lua`.
-- **`pts/` profile** — currently only `live` and `liveeu` are managed.
 - **Enable/disable add-ons** by editing `AddOnSettings.txt` from Installed
   (today the app only installs/removes folders).
 - **Hover tooltip for descriptions** (the details pane already exists).
-- **Non-pacman packaging** (apt, dnf, zypper, Nix) after the Arch recipe is stable.
+- **Non-pacman packaging** (after the Arch recipe is stable; Arch/pacman is
+  the only supported format today): `.deb` and `.rpm` (e.g. CMake CPack or
+  nfpm), Flatpak — recommended for Bazzite and other immutable systems such as
+  Silverblue, Kinoite, Aurora and Bluefin — optionally AppImage as a universal
+  fallback, and Nix. On immutable systems, persistent TTC mode would run a
+  systemd user unit from `~/.config/systemd/user` with
+  `ExecStart=flatpak run --command=mmoam <app-id> --ttc-headless`; the Flatpak
+  needs filesystem access to the ESO AddOns path.
 - **KDE/GNOME portability**: no KDE base dependency; outside Omarchy the app
   uses a dark fallback palette with the `#FFD60A` accent and does not read KDE
   or GNOME color schemes.

@@ -152,6 +152,102 @@ QString addOnSettingsPath(const QString &serverDir) {
     return serverDir + QStringLiteral("/AddOnSettings.txt");
 }
 
+bool copyServerProfile(const QString &fromServerDir, const QString &toServerDir, QString *error) {
+    const QString from = QDir::cleanPath(fromServerDir);
+    const QString to = QDir::cleanPath(toServerDir);
+    if (from.isEmpty() || to.isEmpty() || from == to) {
+        if (error) *error = QStringLiteral("source");
+        return false;
+    }
+    const QStringList names{QStringLiteral("AddOns"), QStringLiteral("SavedVariables"),
+                            QStringLiteral("AddOnSettings.txt")};
+    const QString sourceAddons = from + QLatin1Char('/') + names.at(0);
+    const QString sourceVars = from + QLatin1Char('/') + names.at(1);
+    const QString sourceSettings = from + QLatin1Char('/') + names.at(2);
+    const bool haveAddons = QFileInfo(sourceAddons).isDir();
+    const bool haveVars = QFileInfo(sourceVars).isDir();
+    const bool haveSettings = QFileInfo(sourceSettings).isFile();
+    if (!haveAddons && !haveVars) {
+        if (error) *error = QStringLiteral("source");
+        return false;
+    }
+
+    // Nothing may be lost: any non-empty destination component refuses the
+    // whole copy before a single byte is written.
+    for (const QString &name : names) {
+        const QString path = to + QLatin1Char('/') + name;
+        const QFileInfo info(path);
+        if (info.isDir()) {
+            if (!QDir(path).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).isEmpty()) {
+                if (error) *error = QStringLiteral("exists");
+                return false;
+            }
+        } else if (info.exists()) {
+            if (error) *error = QStringLiteral("exists");
+            return false;
+        }
+    }
+
+    if (!QDir().mkpath(to)) {
+        if (error) *error = QStringLiteral("copy");
+        return false;
+    }
+    const QString stage = uniqueStage(to, QStringLiteral(".mmoam-copy-"));
+    if (!QDir().mkpath(stage)) {
+        if (error) *error = QStringLiteral("copy");
+        return false;
+    }
+
+    QStringList copied;
+    auto fail = [&](const QString &token) {
+        QDir(stage).removeRecursively();
+        if (error) *error = token;
+        return false;
+    };
+    if (haveAddons) {
+        if (!copyTree(sourceAddons, stage + QLatin1Char('/') + names.at(0), nullptr, nullptr))
+            return fail(QStringLiteral("copy"));
+        copied << names.at(0);
+    }
+    if (haveVars) {
+        if (!copyTree(sourceVars, stage + QLatin1Char('/') + names.at(1), nullptr, nullptr))
+            return fail(QStringLiteral("copy"));
+        copied << names.at(1);
+    }
+    if (haveSettings) {
+        if (!QFile::copy(sourceSettings, stage + QLatin1Char('/') + names.at(2)))
+            return fail(QStringLiteral("copy"));
+        copied << names.at(2);
+    }
+
+    // An empty destination directory would block the rename; it carries
+    // nothing, so dropping it cannot lose data.
+    QStringList placed;
+    auto rollback = [&] {
+        for (auto it = placed.crbegin(); it != placed.crend(); ++it) {
+            const QString path = to + QLatin1Char('/') + *it;
+            if (QFileInfo(path).isDir())
+                QDir(path).removeRecursively();
+            else
+                QFile::remove(path);
+        }
+        QDir(stage).removeRecursively();
+    };
+    for (const QString &name : copied) {
+        const QString target = to + QLatin1Char('/') + name;
+        if (QFileInfo(target).isDir())
+            QDir(target).removeRecursively();
+        if (!QFile::rename(stage + QLatin1Char('/') + name, target)) {
+            rollback();
+            if (error) *error = QStringLiteral("rename");
+            return false;
+        }
+        placed << name;
+    }
+    QDir(stage).removeRecursively();
+    return true;
+}
+
 QString savedVarsRoot(const QString &backupDir) {
     return backupDir + QStringLiteral("/savedvars");
 }

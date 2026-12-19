@@ -40,6 +40,7 @@
 #include "manifest.h"
 #include "theme.h"
 #include "translator.h"
+#include "ttcmanager.h"
 
 namespace {
 
@@ -2290,7 +2291,7 @@ private slots:
     void keyBindingsDefaultsOverridePersistConflictAndReset() {
         QTemporaryDir dir;
         KeyBindings keys(dir.path());
-        QCOMPARE(keys.bindings().size(), 23);
+        QCOMPARE(keys.bindings().size(), 24);
         QCOMPARE(keys.sequenceFor("quit"), QString("Q"));
         QCOMPARE(keys.sequenceFor("shortcuts"), QString("?"));
         QCOMPARE(keys.sequenceFor("focusContent"), QString("Ctrl+Right"));
@@ -3287,6 +3288,1249 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void ptsCandidatesFollowTheToggle() {
+        QTemporaryDir config, home;
+        const QString base = esoRoot(home.filePath(".local/share/Steam"));
+        QVERIFY(makeAddonDir(base + "/live/AddOns"));
+        QVERIFY(makeAddonDir(base + "/pts/AddOns"));
+
+        Backend backend(config.path(), home.path());
+        QCOMPARE(backend.serverLabel("pts"), QString("PTS"));
+        QVERIFY(!backend.ptsEnabled());
+        QVERIFY(backend.ptsCopyDefault().isEmpty());
+        QVERIFY(backend.ptsSwitchDefault().isEmpty());
+        auto servers = [](const Backend &source) {
+            QStringList list;
+            for (const QVariant &entry : source.candidates())
+                list << entry.toMap().value("serverDir").toString();
+            return list;
+        };
+        QVERIFY(!servers(backend).contains("pts"));
+
+        QSignalSpy enabledSpy(&backend, &Backend::ptsEnabledChanged);
+        backend.setPtsEnabled(true);
+        QCOMPARE(enabledSpy.count(), 1);
+        QVERIFY(backend.ptsEnabled());
+        QVERIFY(servers(backend).contains("pts"));
+        QVERIFY(servers(backend).contains("live"));
+        backend.setPtsEnabled(true);
+        QCOMPARE(enabledSpy.count(), 1);
+    }
+
+    void ptsServerFolderNeedsTheToggle() {
+        QTemporaryDir config, home;
+        const QString live = home.filePath("ESO/live/AddOns");
+        const QString pts = home.filePath("ESO/pts/AddOns");
+        QVERIFY(makeAddonDir(live));
+        QVERIFY(makeAddonDir(pts));
+        const QString backups = home.filePath("backups");
+
+        Backend backend(config.path(), home.path());
+        QVERIFY(!backend.saveSettings(live, backups, "pts"));
+        QCOMPARE(backend.statusMessage(), QString("Enable PTS before choosing the PTS server folder."));
+        QCOMPARE(backend.serverDir(), QString("live"));
+
+        backend.setPtsEnabled(true);
+        QVERIFY(backend.saveSettings(pts, backups, "pts"));
+        QCOMPARE(backend.serverDir(), QString("pts"));
+        QCOMPARE(backend.addonDir(), QDir::cleanPath(pts));
+
+        const QJsonObject saved = QJsonDocument::fromJson(content(config.filePath("settings.json"))).object();
+        QCOMPARE(saved.value("ptsEnabled").toBool(), true);
+        QCOMPARE(saved.value("serverDir").toString(), QString("pts"));
+
+        Backend reopened(config.path(), home.path());
+        QVERIFY(reopened.ptsEnabled());
+        QCOMPARE(reopened.serverDir(), QString("pts"));
+        QCOMPARE(reopened.addonDir(), QDir::cleanPath(pts));
+
+        // A stored pts server without the toggle falls back to live.
+        QJsonObject stale = saved;
+        stale.insert("ptsEnabled", false);
+        QVERIFY(write(config.filePath("settings.json"), QJsonDocument(stale).toJson()));
+        Backend fallback(config.path(), home.path());
+        QCOMPARE(fallback.serverDir(), QString("live"));
+    }
+
+    void ptsCopySeedsTheProfile() {
+        QTemporaryDir config, home;
+        const QString server = home.filePath("ESO/live");
+        const QString addon = server + "/AddOns";
+        QVERIFY(makeAddonDir(addon + "/AddonOne"));
+        QVERIFY(write(addon + "/AddonOne/AddonOne.txt", "## Title: AddonOne\n"));
+        QVERIFY(makeAddonDir(backup::savedVarsDir(server)));
+        QVERIFY(write(backup::savedVarsDir(server) + "/AddonOne.lua", "saved"));
+        QVERIFY(write(backup::addOnSettingsPath(server), "settings"));
+
+        Backend backend(config.path(), home.path());
+        QVERIFY(backend.saveSettings(addon, home.filePath("backups"), "live"));
+        QSignalSpy switchSpy(&backend, &Backend::ptsSwitchRequested);
+        backend.answerPtsCopy(true, false);
+        QCOMPARE(switchSpy.count(), 1);
+        QCOMPARE(backend.statusMessage(), QString("Copied add-ons and SavedVariables to PTS."));
+
+        const QString pts = home.filePath("ESO/pts");
+        QCOMPARE(content(pts + "/AddOns/AddonOne/AddonOne.txt"), QByteArray("## Title: AddonOne\n"));
+        QCOMPARE(content(pts + "/SavedVariables/AddonOne.lua"), QByteArray("saved"));
+        QCOMPARE(content(pts + "/AddOnSettings.txt"), QByteArray("settings"));
+        // The source profile is never modified.
+        QCOMPARE(content(addon + "/AddonOne/AddonOne.txt"), QByteArray("## Title: AddonOne\n"));
+        QCOMPARE(content(backup::savedVarsDir(server) + "/AddonOne.lua"), QByteArray("saved"));
+        QCOMPARE(content(backup::addOnSettingsPath(server)), QByteArray("settings"));
+        // No staging folder is left behind.
+        for (const QString &name : QDir(pts).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden))
+            QVERIFY(!name.startsWith(".mmoam"));
+    }
+
+    void ptsCopyRefusesExistingAddons() {
+        QTemporaryDir config, home;
+        const QString server = home.filePath("ESO/live");
+        const QString addon = server + "/AddOns";
+        QVERIFY(makeAddonDir(addon + "/AddonOne"));
+        QVERIFY(write(addon + "/AddonOne/AddonOne.txt", "manifest"));
+        QVERIFY(makeAddonDir(backup::savedVarsDir(server)));
+        QVERIFY(write(backup::savedVarsDir(server) + "/AddonOne.lua", "saved"));
+        const QString pts = home.filePath("ESO/pts");
+        QVERIFY(makeAddonDir(pts + "/AddOns/Existing"));
+        QVERIFY(write(pts + "/AddOns/Existing/Existing.txt", "keep"));
+
+        Backend backend(config.path(), home.path());
+        QVERIFY(backend.saveSettings(addon, home.filePath("backups"), "live"));
+        QSignalSpy switchSpy(&backend, &Backend::ptsSwitchRequested);
+        backend.answerPtsCopy(true, false);
+        QCOMPARE(switchSpy.count(), 0);
+        QCOMPARE(backend.statusMessage(),
+                 QString("The PTS folder already has add-ons. Nothing was copied."));
+        QCOMPARE(content(pts + "/AddOns/Existing/Existing.txt"), QByteArray("keep"));
+        QVERIFY(!QFileInfo(pts + "/SavedVariables").exists());
+        QVERIFY(!QFileInfo(pts + "/AddOnSettings.txt").exists());
+        QCOMPARE(QDir(pts).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden),
+                 QStringList{"AddOns"});
+        QCOMPARE(backend.addonDir(), QDir::cleanPath(addon));
+        QCOMPARE(backend.serverDir(), QString("live"));
+    }
+
+    void ptsChoicesPersistImmediately() {
+        QTemporaryDir config, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        const QString backups = home.filePath("backups");
+        QVERIFY(makeAddonDir(addon));
+        QVERIFY(write(addon + "/AddonOne.txt", "manifest"));
+
+        Backend backend(config.path(), home.path());
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+
+        QSignalSpy defaultsSpy(&backend, &Backend::ptsDefaultsChanged);
+        backend.answerPtsCopy(false, true);
+        QCOMPARE(defaultsSpy.count(), 1);
+        QCOMPARE(backend.ptsCopyDefault(), QString("skip"));
+        QJsonObject saved = QJsonDocument::fromJson(content(config.filePath("settings.json"))).object();
+        QCOMPARE(saved.value("ptsCopyDefault").toString(), QString("skip"));
+        QCOMPARE(saved.value("addonDir").toString(), QDir::cleanPath(addon));
+
+        // Save keeps the dialog answer.
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        saved = QJsonDocument::fromJson(content(config.filePath("settings.json"))).object();
+        QCOMPARE(saved.value("ptsCopyDefault").toString(), QString("skip"));
+
+        // A fresh enable with "skip" never prompts and never copies.
+        Backend second(config.path(), home.path());
+        QCOMPARE(second.ptsCopyDefault(), QString("skip"));
+        QSignalSpy copySpy(&second, &Backend::ptsCopyRequested);
+        second.setPtsEnabled(true);
+        QCOMPARE(copySpy.count(), 0);
+        QVERIFY(!QFileInfo(home.filePath("ESO/pts")).exists());
+
+        second.resetPtsChoice();
+        QCOMPARE(second.ptsCopyDefault(), QString());
+        QCOMPARE(second.ptsSwitchDefault(), QString());
+        saved = QJsonDocument::fromJson(content(config.filePath("settings.json"))).object();
+        QCOMPARE(saved.value("ptsCopyDefault").toString(), QString());
+        QCOMPARE(saved.value("ptsSwitchDefault").toString(), QString());
+
+        // The prompt comes back after the reset.
+        Backend third(config.path(), home.path());
+        QSignalSpy promptSpy(&third, &Backend::ptsCopyRequested);
+        third.setPtsEnabled(true);
+        QCOMPARE(promptSpy.count(), 1);
+    }
+
+    void ptsSwitchMovesTheFolder() {
+        QTemporaryDir config, home;
+        const QString liveAddon = home.filePath("ESO/live/AddOns");
+        const QString ptsAddon = home.filePath("ESO/pts/AddOns");
+        QVERIFY(makeAddonDir(liveAddon));
+        QVERIFY(makeAddonDir(ptsAddon));
+
+        Backend backend(config.path(), home.path());
+        QVERIFY(backend.saveSettings(liveAddon, home.filePath("backups"), "live"));
+        QSignalSpy serverSpy(&backend, &Backend::serverDirChanged);
+        backend.answerPtsSwitch(true, false);
+        QCOMPARE(backend.serverDir(), QString("pts"));
+        QCOMPARE(backend.addonDir(), QDir::cleanPath(ptsAddon));
+        QCOMPARE(serverSpy.count(), 1);
+        QVERIFY(backend.ptsSwitchDefault().isEmpty());
+
+        // A permanent answer is written without pressing Save.
+        backend.answerPtsSwitch(true, true);
+        QCOMPARE(backend.ptsSwitchDefault(), QString("switch"));
+        const QJsonObject saved = QJsonDocument::fromJson(content(config.filePath("settings.json"))).object();
+        QCOMPARE(saved.value("ptsSwitchDefault").toString(), QString("switch"));
+
+        // A missing pts folder is reported and the live folder stays.
+        QTemporaryDir other;
+        const QString onlyLive = other.filePath("ESO/live/AddOns");
+        QVERIFY(makeAddonDir(onlyLive));
+        Backend plain(other.filePath("config"), other.path());
+        QVERIFY(plain.saveSettings(onlyLive, other.filePath("backups"), "live"));
+        plain.answerPtsSwitch(true, false);
+        QCOMPARE(plain.statusMessage(), QString("No PTS folder was found."));
+        QCOMPARE(plain.addonDir(), QDir::cleanPath(onlyLive));
+        QCOMPARE(plain.serverDir(), QString("live"));
+    }
+
+    void disablingPtsFallsBackToLive() {
+        QTemporaryDir config, home;
+        const QString liveAddon = home.filePath("ESO/live/AddOns");
+        const QString ptsAddon = home.filePath("ESO/pts/AddOns");
+        QVERIFY(makeAddonDir(liveAddon));
+        QVERIFY(makeAddonDir(ptsAddon));
+
+        Backend backend(config.path(), home.path());
+        backend.setPtsEnabled(true);
+        QVERIFY(backend.saveSettings(ptsAddon, home.filePath("backups"), "pts"));
+        QCOMPARE(backend.serverDir(), QString("pts"));
+
+        backend.setPtsEnabled(false);
+        QVERIFY(!backend.ptsEnabled());
+        QCOMPARE(backend.serverDir(), QString("live"));
+        QCOMPARE(backend.addonDir(), QDir::cleanPath(liveAddon));
+
+        // Without a sibling live folder the add-on folder is left alone.
+        QTemporaryDir lonely;
+        const QString lonelyPts = lonely.filePath("ESO/pts/AddOns");
+        QVERIFY(makeAddonDir(lonelyPts));
+        Backend alone(lonely.filePath("config"), lonely.path());
+        alone.setPtsEnabled(true);
+        QVERIFY(alone.saveSettings(lonelyPts, lonely.filePath("backups"), "pts"));
+        alone.setPtsEnabled(false);
+        QCOMPARE(alone.serverDir(), QString("live"));
+        QCOMPARE(alone.addonDir(), QDir::cleanPath(lonelyPts));
+    }
+
+    void ptsToggleOpensCopyDialog() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        const QString addon = home + "/ESO/live/AddOns";
+        QVERIFY(makeAddonDir(addon + "/AddonOne"));
+        QVERIFY(write(addon + "/AddonOne/AddonOne.txt", "## Title: AddonOne\n"));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), home);
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 4);
+
+        auto *toggle = item(window->contentItem(), "ptsEnabledSwitch");
+        QVERIFY(toggle);
+        QVERIFY(!backend.ptsEnabled());
+        QVERIFY(QMetaObject::invokeMethod(toggle, "toggle"));
+        QTRY_VERIFY(backend.ptsEnabled());
+        QVERIFY(toggle->property("checked").toBool());
+
+        auto *copyDialog = window->findChild<QObject *>("ptsCopyDialog");
+        QVERIFY(copyDialog);
+        QTRY_VERIFY(copyDialog->property("opened").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ptsCopyThenSwitchFromDialogs() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        const QString server = home + "/ESO/live";
+        const QString addon = server + "/AddOns";
+        QVERIFY(makeAddonDir(addon + "/AddonOne"));
+        QVERIFY(write(addon + "/AddonOne/AddonOne.txt", "## Title: AddonOne\n"));
+        QVERIFY(makeAddonDir(backup::savedVarsDir(server)));
+        QVERIFY(write(backup::savedVarsDir(server) + "/AddonOne.lua", "saved"));
+        QVERIFY(write(backup::addOnSettingsPath(server), "settings"));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), home);
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 4);
+
+        auto *toggle = item(window->contentItem(), "ptsEnabledSwitch");
+        QVERIFY(toggle);
+        QVERIFY(QMetaObject::invokeMethod(toggle, "toggle"));
+        QTRY_VERIFY(backend.ptsEnabled());
+        auto *copyDialog = window->findChild<QObject *>("ptsCopyDialog");
+        QVERIFY(copyDialog);
+        QTRY_VERIFY(copyDialog->property("opened").toBool());
+
+        auto *confirmCopy = window->findChild<QObject *>("ptsCopyConfirmButton");
+        QVERIFY(confirmCopy);
+        QVERIFY(QMetaObject::invokeMethod(confirmCopy, "clicked"));
+
+        const QString ptsAddon = QDir::cleanPath(home + "/ESO/pts/AddOns");
+        QTRY_COMPARE(content(ptsAddon + "/AddonOne/AddonOne.txt"), QByteArray("## Title: AddonOne\n"));
+
+        auto *switchDialog = window->findChild<QObject *>("ptsSwitchDialog");
+        QVERIFY(switchDialog);
+        QTRY_VERIFY(switchDialog->property("opened").toBool());
+        QTRY_VERIFY(!copyDialog->property("visible").toBool());
+
+        auto *confirmSwitch = window->findChild<QObject *>("ptsSwitchConfirmButton");
+        QVERIFY(confirmSwitch);
+        QVERIFY(QMetaObject::invokeMethod(confirmSwitch, "clicked"));
+        QTRY_COMPARE(backend.serverDir(), QString("pts"));
+        QCOMPARE(QDir::cleanPath(backend.addonDir()), ptsAddon);
+        auto *field = item(window->contentItem(), "addonField");
+        QVERIFY(field);
+        QTRY_COMPARE(field->property("text").toString(), ptsAddon);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ptsSkipLeavesFolderUntouched() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        const QString addon = home + "/ESO/live/AddOns";
+        QVERIFY(makeAddonDir(addon + "/AddonOne"));
+        QVERIFY(write(addon + "/AddonOne/AddonOne.txt", "## Title: AddonOne\n"));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), home);
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 4);
+
+        auto *toggle = item(window->contentItem(), "ptsEnabledSwitch");
+        QVERIFY(toggle);
+        QVERIFY(QMetaObject::invokeMethod(toggle, "toggle"));
+        QTRY_VERIFY(backend.ptsEnabled());
+        auto *copyDialog = window->findChild<QObject *>("ptsCopyDialog");
+        QVERIFY(copyDialog);
+        QTRY_VERIFY(copyDialog->property("opened").toBool());
+
+        auto *skip = window->findChild<QObject *>("ptsCopySkipButton");
+        QVERIFY(skip);
+        QVERIFY(QMetaObject::invokeMethod(skip, "clicked"));
+        QTRY_VERIFY(!copyDialog->property("visible").toBool());
+        QVERIFY(backend.ptsEnabled());
+        QVERIFY(backend.ptsCopyDefault().isEmpty());
+        QVERIFY(!QFileInfo(home + "/ESO/pts").exists());
+
+        auto *switchDialog = window->findChild<QObject *>("ptsSwitchDialog");
+        QVERIFY(switchDialog);
+        QTest::qWait(50);
+        QVERIFY(!switchDialog->property("opened").toBool());
+        QVERIFY(!switchDialog->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ptsPermanentSkipIsSavedAndResetClearsIt() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        const QString addon = home + "/ESO/live/AddOns";
+        QVERIFY(makeAddonDir(addon + "/AddonOne"));
+        QVERIFY(write(addon + "/AddonOne/AddonOne.txt", "## Title: AddonOne\n"));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), home);
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 4);
+
+        auto *toggle = item(window->contentItem(), "ptsEnabledSwitch");
+        QVERIFY(toggle);
+        QVERIFY(QMetaObject::invokeMethod(toggle, "toggle"));
+        QTRY_VERIFY(backend.ptsEnabled());
+        auto *copyDialog = window->findChild<QObject *>("ptsCopyDialog");
+        QVERIFY(copyDialog);
+        QTRY_VERIFY(copyDialog->property("opened").toBool());
+
+        auto *permanent = window->findChild<QObject *>("ptsCopyPermanent");
+        QVERIFY(permanent);
+        permanent->setProperty("checked", true);
+        QVERIFY(permanent->property("checked").toBool());
+
+        auto *skip = window->findChild<QObject *>("ptsCopySkipButton");
+        QVERIFY(skip);
+        QVERIFY(QMetaObject::invokeMethod(skip, "clicked"));
+
+        QTRY_COMPARE(backend.ptsCopyDefault(), QString("skip"));
+        QJsonObject saved = readCatalog(dir.filePath("config/settings.json"));
+        QCOMPARE(saved.value("ptsCopyDefault").toString(), QString("skip"));
+        QVERIFY(!QFileInfo(home + "/ESO/pts").exists());
+
+        auto *reset = item(window->contentItem(), "ptsResetChoiceButton");
+        QVERIFY(reset);
+        QTRY_VERIFY(reset->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QTRY_VERIFY(backend.ptsCopyDefault().isEmpty());
+        QTRY_VERIFY(backend.ptsSwitchDefault().isEmpty());
+        saved = readCatalog(dir.filePath("config/settings.json"));
+        QCOMPARE(saved.value("ptsCopyDefault").toString(), QString());
+        QCOMPARE(saved.value("ptsSwitchDefault").toString(), QString());
+        QTRY_VERIFY(!reset->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ttcDefaultsAndSettingsRoundTrip() {
+        QTemporaryDir config, state;
+        const QString addon = config.filePath("AddOns");
+        QVERIFY(makeAddonDir(addon + "/TamrielTradeCentre"));
+        QJsonObject seed;
+        seed.insert("addonDir", addon);
+        seed.insert("keepMe", true);
+        QVERIFY(write(config.filePath("settings.json"), QJsonDocument(seed).toJson()));
+        {
+            TtcManager mgr(config.path(), state.path());
+            QCOMPARE(mgr.mode(), QString("off"));
+            QCOMPARE(mgr.intervalSeconds(), 1);
+            QCOMPARE(mgr.autoOffHours(), 6);
+            QCOMPARE(mgr.region(), QString("na"));
+            QCOMPARE(mgr.addonDir(), addon);
+            QVERIFY(!mgr.busy());
+
+            mgr.setIntervalSeconds(30);
+            mgr.setAutoOffHours(12);
+            mgr.setRegion("eu");
+            mgr.setMode("whileOpen");
+            QCOMPARE(mgr.mode(), QString("whileOpen"));
+            QCOMPARE(mgr.intervalSeconds(), 30);
+
+            const QJsonObject saved = readCatalog(config.filePath("settings.json"));
+            QCOMPARE(saved.value("ttcMode").toString(), QString("whileOpen"));
+            QCOMPARE(saved.value("ttcIntervalSeconds").toInt(), 30);
+            QCOMPARE(saved.value("ttcAutoOffHours").toInt(), 12);
+            QCOMPARE(saved.value("ttcRegion").toString(), QString("eu"));
+            QCOMPARE(saved.value("addonDir").toString(), addon);
+            QCOMPARE(saved.value("keepMe").toBool(), true);
+
+            mgr.setIntervalSeconds(0);
+            QCOMPARE(mgr.intervalSeconds(), 1);
+            mgr.setIntervalSeconds(999999);
+            QCOMPARE(mgr.intervalSeconds(), 86400);
+            mgr.setAutoOffHours(-1);
+            QCOMPARE(mgr.autoOffHours(), 0);
+            mgr.setAutoOffHours(1000);
+            QCOMPARE(mgr.autoOffHours(), 168);
+            mgr.setMode("off");
+        }
+        TtcManager restored(config.path(), state.path());
+        QCOMPARE(restored.mode(), QString("off"));
+        QCOMPARE(restored.intervalSeconds(), 86400);
+        QCOMPARE(restored.autoOffHours(), 168);
+        QCOMPARE(restored.region(), QString("eu"));
+        QCOMPARE(restored.addonDir(), addon);
+    }
+
+    void ttcRunOnceInstallsPriceTable() {
+        QTemporaryDir config, state;
+        const QString addon = config.filePath("AddOns");
+        const QString ttcDir = addon + "/TamrielTradeCentre";
+        QVERIFY(makeAddonDir(ttcDir + "/Client"));
+        QVERIFY(makeAddonDir(addon + "/OtherAddon"));
+        QVERIFY(write(ttcDir + "/Client/Client.lua", "client"));
+        QVERIFY(write(ttcDir + "/PriceTable.lua", "old"));
+        QVERIFY(write(addon + "/OtherAddon/OtherAddon.txt", "other"));
+        QJsonObject settings;
+        settings.insert("addonDir", addon);
+        QVERIFY(write(config.filePath("settings.json"), QJsonDocument(settings).toJson()));
+
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/download/PriceTable", makeZip({{"PriceTable.lua", QByteArray("return {1}")}}));
+        struct EnvBase {
+            QByteArray name = QByteArray("MMOAM_TTC_API_BASE");
+            explicit EnvBase(const QByteArray &value) { qputenv(name.constData(), value); }
+            ~EnvBase() { qunsetenv(name.constData()); }
+        } env(server.baseUrl().toUtf8());
+
+        TtcManager mgr(config.path(), state.path());
+        mgr.setEsoRunningChecker([] { return false; });
+        QVERIFY(mgr.runOnce());
+        QCOMPARE(content(ttcDir + "/PriceTable.lua"), QByteArray("return {1}"));
+        QCOMPARE(content(ttcDir + "/Client/Client.lua"), QByteArray("client"));
+        QCOMPARE(content(addon + "/OtherAddon/OtherAddon.txt"), QByteArray("other"));
+        QCOMPARE(server.hits.size(), 1);
+        QCOMPARE(server.hits.first(), QString("/download/PriceTable"));
+        QCOMPARE(QDir(ttcDir).entryList(QDir::Files), QStringList{"PriceTable.lua"});
+        QVERIFY(mgr.logText().contains("[INFO]"));
+        const QString logLine = mgr.logText().section('\n', -1);
+        QVERIFY(QRegularExpression("^\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\] \\[").match(logLine).hasMatch());
+        QVERIFY(QFileInfo::exists(state.filePath("ttc.log")));
+        QVERIFY(content(state.filePath("ttc.log")).contains("PriceTable.lua"));
+
+        server.routes.insert("/download/PriceTable",
+                             makeZip({{"PriceTable.lua", QByteArray("return {2}")},
+                                      {"PriceTableEU.lua", QByteArray("return {3}")}}));
+        QVERIFY(mgr.runOnce());
+        QCOMPARE(content(ttcDir + "/PriceTable.lua"), QByteArray("return {2}"));
+        QCOMPARE(content(ttcDir + "/PriceTableEU.lua"), QByteArray("return {3}"));
+        QCOMPARE(server.hits.size(), 2);
+    }
+
+    void ttcRunOnceRefusesWhileEsoRunning() {
+        QTemporaryDir config, state;
+        const QString addon = config.filePath("AddOns");
+        const QString ttcDir = addon + "/TamrielTradeCentre";
+        QVERIFY(makeAddonDir(ttcDir));
+        QVERIFY(write(ttcDir + "/PriceTable.lua", "original"));
+        QJsonObject settings;
+        settings.insert("addonDir", addon);
+        QVERIFY(write(config.filePath("settings.json"), QJsonDocument(settings).toJson()));
+
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/download/PriceTable", makeZip({{"PriceTable.lua", QByteArray("new")}}));
+        struct EnvBase {
+            QByteArray name = QByteArray("MMOAM_TTC_API_BASE");
+            explicit EnvBase(const QByteArray &value) { qputenv(name.constData(), value); }
+            ~EnvBase() { qunsetenv(name.constData()); }
+        } env(server.baseUrl().toUtf8());
+
+        TtcManager mgr(config.path(), state.path());
+        mgr.setEsoRunningChecker([] { return true; });
+        QVERIFY(!mgr.runOnce());
+        QCOMPARE(content(ttcDir + "/PriceTable.lua"), QByteArray("original"));
+        QVERIFY(server.hits.isEmpty());
+        QVERIFY(mgr.logText().contains("Elder Scrolls Online"));
+    }
+
+    void ttcRunOnceRejectsEntriesOutsideAllowlist() {
+        QTemporaryDir config, state;
+        const QString addon = config.filePath("AddOns");
+        const QString ttcDir = addon + "/TamrielTradeCentre";
+        QVERIFY(makeAddonDir(ttcDir));
+        QVERIFY(write(ttcDir + "/PriceTable.lua", "original"));
+        QJsonObject settings;
+        settings.insert("addonDir", addon);
+        QVERIFY(write(config.filePath("settings.json"), QJsonDocument(settings).toJson()));
+
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        struct EnvBase {
+            QByteArray name = QByteArray("MMOAM_TTC_API_BASE");
+            explicit EnvBase(const QByteArray &value) { qputenv(name.constData(), value); }
+            ~EnvBase() { qunsetenv(name.constData()); }
+        } env(server.baseUrl().toUtf8());
+        TtcManager mgr(config.path(), state.path());
+        mgr.setEsoRunningChecker([] { return false; });
+
+        const QList<QByteArray> bad = {
+            makeZip({{"PriceTable.lua", QByteArray("good")}, {"evil.txt", QByteArray("bad")}}),
+            makeZip({{"PriceTable.lua", QByteArray("good")}, {"../PriceTable.lua", QByteArray("bad")}}),
+            makeZip({}, {{"PriceTable.lua", "/etc/passwd"}})};
+        for (const QByteArray &archive : bad) {
+            QVERIFY(!archive.isEmpty());
+            server.routes.insert("/download/PriceTable", archive);
+            QVERIFY(!mgr.runOnce());
+            QCOMPARE(content(ttcDir + "/PriceTable.lua"), QByteArray("original"));
+            QVERIFY(!QFileInfo::exists(ttcDir + "/evil.txt"));
+            QVERIFY(!QFileInfo::exists(addon + "/PriceTable.lua"));
+            QCOMPARE(QDir(ttcDir).entryList(QDir::Files), QStringList{"PriceTable.lua"});
+        }
+    }
+
+    void ttcAutoOffDisablesAfterExpiredHeartbeat() {
+        QTemporaryDir config, state;
+        TtcManager mgr(config.path(), state.path());
+        QList<QStringList> calls;
+        mgr.setCommandRunner([&](const QStringList &args) {
+            calls << args;
+            return 0;
+        });
+        const QStringList enableArgs{"systemctl", "--user", "enable", "--now", "mmoam-ttc.service"};
+        const QStringList disableArgs{"systemctl", "--user", "disable", "--now", "mmoam-ttc.service"};
+
+        mgr.setMode("persistent");
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first(), enableArgs);
+        QCOMPARE(mgr.mode(), QString("persistent"));
+        const QString heartbeat = state.filePath("ttc-heartbeat");
+        QVERIFY(QFileInfo::exists(heartbeat));
+
+        calls.clear();
+        mgr.checkAutoOff();
+        QVERIFY(calls.isEmpty());
+        QCOMPARE(mgr.mode(), QString("persistent"));
+
+        {
+            QFile file(heartbeat);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::currentDateTime().addSecs(-7 * 3600),
+                                     QFileDevice::FileModificationTime));
+            file.close();
+        }
+        calls.clear();
+        mgr.checkAutoOff();
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first(), disableArgs);
+        QCOMPARE(mgr.mode(), QString("off"));
+        QVERIFY(!mgr.logText().isEmpty());
+
+        // autoOffHours 0 never turns the service off.
+        mgr.setMode("persistent");
+        mgr.setAutoOffHours(0);
+        {
+            QFile file(heartbeat);
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::currentDateTime().addSecs(-200 * 3600),
+                                     QFileDevice::FileModificationTime));
+            file.close();
+        }
+        calls.clear();
+        mgr.checkAutoOff();
+        QVERIFY(calls.isEmpty());
+        QCOMPARE(mgr.mode(), QString("persistent"));
+        mgr.setAutoOffHours(6);
+        calls.clear();
+        mgr.checkAutoOff();
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first(), disableArgs);
+        QCOMPARE(mgr.mode(), QString("off"));
+    }
+
+    void ttcEnableDisableServiceCallsRunnerAndTouchesHeartbeat() {
+        QTemporaryDir config, state;
+        TtcManager mgr(config.path(), state.path());
+        QList<QStringList> calls;
+        mgr.setCommandRunner([&](const QStringList &args) {
+            calls << args;
+            return 0;
+        });
+        const QStringList enableArgs{"systemctl", "--user", "enable", "--now", "mmoam-ttc.service"};
+        const QStringList disableArgs{"systemctl", "--user", "disable", "--now", "mmoam-ttc.service"};
+        const QStringList activeArgs{"systemctl", "--user", "is-active", "mmoam-ttc.service"};
+
+        mgr.enableService();
+        QCOMPARE(calls.last(), enableArgs);
+        QCOMPARE(mgr.mode(), QString("persistent"));
+        const QFileInfo heartbeat(state.filePath("ttc-heartbeat"));
+        QVERIFY(heartbeat.exists());
+        QVERIFY(heartbeat.size() > 0);
+
+        calls.clear();
+        mgr.disableService();
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first(), disableArgs);
+        QCOMPARE(mgr.mode(), QString("off"));
+
+        calls.clear();
+        mgr.setMode("persistent");
+        QCOMPARE(calls.last(), enableArgs);
+        QCOMPARE(mgr.mode(), QString("persistent"));
+        calls.clear();
+        mgr.setMode("off");
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first(), disableArgs);
+        QCOMPARE(mgr.mode(), QString("off"));
+
+        calls.clear();
+        mgr.refreshServiceState();
+        QCOMPARE(mgr.serviceState(), QString("running"));
+        QCOMPARE(calls.last(), activeArgs);
+        mgr.setCommandRunner([&](const QStringList &) { return 3; });
+        mgr.refreshServiceState();
+        QCOMPARE(mgr.serviceState(), QString("off"));
+        mgr.setCommandRunner([&](const QStringList &) { return -1; });
+        mgr.refreshServiceState();
+        QCOMPARE(mgr.serviceState(), QString("unknown"));
+    }
+
+    void ttcPrepareHeadlessRequiresPersistentMode() {
+        QTemporaryDir config, state;
+        TtcManager mgr(config.path(), state.path());
+        mgr.setEsoRunningChecker([] { return false; });
+        QVERIFY(!mgr.prepareHeadless());
+
+        mgr.setIntervalSeconds(30);
+        mgr.setMode("whileOpen");
+        QVERIFY(!mgr.prepareHeadless());
+        QCOMPARE(mgr.mode(), QString("whileOpen"));
+
+        mgr.setCommandRunner([](const QStringList &) { return 0; });
+        mgr.setMode("persistent");
+        QCOMPARE(mgr.mode(), QString("persistent"));
+        QVERIFY(mgr.prepareHeadless());
+        mgr.setMode("off");
+        QCOMPARE(mgr.mode(), QString("off"));
+    }
+
+
+    void ttcViewShowsSectionAndControls() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 6);
+        QCOMPARE(window->property("section").toInt(), 6);
+
+        auto *view = item(window->contentItem(), "ttcView");
+        QVERIFY(view);
+        QVERIFY(item(window->contentItem(), "ttcModeCombo"));
+        QVERIFY(item(window->contentItem(), "ttcIntervalSpin"));
+        QVERIFY(item(window->contentItem(), "ttcAutoOffSpin"));
+        QVERIFY(item(window->contentItem(), "ttcRegionCombo"));
+        QVERIFY(item(window->contentItem(), "ttcUpdateButton"));
+        QVERIFY(item(window->contentItem(), "ttcServiceState"));
+        QVERIFY(item(window->contentItem(), "ttcStatusMessage"));
+        QVERIFY(item(window->contentItem(), "ttcLogText"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ttcViewModeComboUpdatesManager() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+        ttc.setIntervalSeconds(3600);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 6);
+
+        auto *mode = item(window->contentItem(), "ttcModeCombo");
+        QVERIFY(mode);
+        QCOMPARE(mode->property("currentIndex").toInt(), 0);
+        QCOMPARE(ttc.mode(), QString("off"));
+        mode->setProperty("currentIndex", 1);
+        QVERIFY(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 1)));
+        QTRY_COMPARE(ttc.mode(), QString("whileOpen"));
+        QTest::qWait(50);
+        QCOMPARE(mode->property("currentIndex").toInt(), 1);
+        ttc.setMode("off");
+        QTRY_COMPARE(mode->property("currentIndex").toInt(), 0);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ttcViewUpdateButtonRefusesMissingAddonDir() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+        QVERIFY(ttc.addonDir().isEmpty());
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 6);
+
+        auto *update = item(window->contentItem(), "ttcUpdateButton");
+        QVERIFY(update);
+        QVERIFY(update->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(update, "clicked"));
+        QTRY_VERIFY(!ttc.busy());
+        QVERIFY(!ttc.statusMessage().isEmpty());
+        QVERIFY(!ttc.logText().isEmpty());
+        auto *status = item(window->contentItem(), "ttcStatusMessage");
+        QVERIFY(status);
+        QTRY_COMPARE(status->property("text").toString(), ttc.statusMessage());
+        auto *log = item(window->contentItem(), "ttcLogText");
+        QVERIFY(log);
+        QTRY_VERIFY(log->property("text").toString().contains(ttc.statusMessage()));
+        QVERIFY(log->property("readOnly").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ttcViewLogTextFollowsManager() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+        QVERIFY(ttc.addonDir().isEmpty());
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 6);
+
+        auto *log = item(window->contentItem(), "ttcLogText");
+        QVERIFY(log);
+        QCOMPARE(log->property("text").toString(), QString());
+        QVERIFY(!ttc.runOnce());
+        const QString message = ttc.statusMessage();
+        QVERIFY(!message.isEmpty());
+        QTRY_VERIFY(log->property("text").toString().contains(message));
+        QVERIFY(ttc.logText().contains(message));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ttcViewPersistentSelectionRunsServiceCommand() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+        QList<QStringList> calls;
+        ttc.setCommandRunner([&](const QStringList &args) {
+            calls << args;
+            return 0;
+        });
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 6);
+
+        auto *mode = item(window->contentItem(), "ttcModeCombo");
+        QVERIFY(mode);
+        mode->setProperty("currentIndex", 2);
+        QVERIFY(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 2)));
+        QTRY_COMPARE(ttc.mode(), QString("persistent"));
+        const QStringList enableArgs{"systemctl", "--user", "enable", "--now", "mmoam-ttc.service"};
+        QVERIFY(!calls.isEmpty());
+        QCOMPARE(calls.last(), enableArgs);
+        auto *state = item(window->contentItem(), "ttcServiceState");
+        QVERIFY(state);
+        QTRY_COMPARE(state->property("text").toString(), QString("running"));
+
+        ttc.setMode("off");
+        QTRY_COMPARE(mode->property("currentIndex").toInt(), 0);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void minionInstalledAddonsAreScannedAsUnknown() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(makeAddonDir(addon));
+        QVERIFY(writeAddonManifest(addon, "MinionAddon", "Minion Addon", "1.0.0",
+                                   "## DependsOn: MinionLib\n"));
+        QVERIFY(writeAddonManifest(addon, "MinionLib", "Minion Library", "1.0.0",
+                                   "## IsLibrary: true\n"));
+        QVERIFY(makeAddonDir(addon + "/MinionMystery"));
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        Installer installer(&index);
+        installer.setAddonDir(addon);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+
+        QCOMPARE(installed.count(), 3);
+        QCOMPARE(installed.updatesAvailable(), 0);
+
+        const QVariantMap main = installedRow(installed, "MinionAddon");
+        QVERIFY(!main.isEmpty());
+        QVERIFY(main.value("unknown").toBool());
+        QVERIFY(!main.value("invalid").toBool());
+        QCOMPARE(main.value("title").toString(), QString("Minion Addon"));
+        QCOMPARE(main.value("installedVersion").toString(), QString("1.0.0"));
+        QVERIFY(main.value("dependencies").toStringList().contains(QString("MinionLib")));
+        QVERIFY(!main.value("updateAvailable").toBool());
+
+        const QVariantMap lib = installedRow(installed, "MinionLib");
+        QVERIFY(!lib.isEmpty());
+        QVERIFY(lib.value("unknown").toBool());
+        QVERIFY(!lib.value("invalid").toBool());
+        QVERIFY(lib.value("isLibrary").toBool());
+        QCOMPARE(lib.value("title").toString(), QString("Minion Library"));
+
+        const QVariantMap mystery = installedRow(installed, "MinionMystery");
+        QVERIFY(!mystery.isEmpty());
+        QVERIFY(mystery.value("unknown").toBool());
+        QVERIFY(mystery.value("invalid").toBool());
+        QCOMPARE(mystery.value("title").toString(), QString("MinionMystery"));
+    }
+
+    void minionNewFolderAppearsAfterRefresh() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(makeAddonDir(addon));
+        QVERIFY(writeAddonManifest(addon, "MinionFirst", "Minion First", "1.0.0"));
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        Installer installer(&index);
+        installer.setAddonDir(addon);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        QCOMPARE(installed.count(), 1);
+
+        QVERIFY(writeAddonManifest(addon, "MinionSecond", "Minion Second", "1.0.0",
+                                   "## DependsOn: MinionFirst\n"));
+        installed.refresh();
+        QCOMPARE(installed.count(), 2);
+        const QVariantMap second = installedRow(installed, "MinionSecond");
+        QVERIFY(!second.isEmpty());
+        QVERIFY(second.value("unknown").toBool());
+        QVERIFY(!second.value("invalid").toBool());
+
+        QVERIFY(makeAddonDir(addon + "/MinionPlain"));
+        installed.refresh();
+        QCOMPARE(installed.count(), 3);
+        QVERIFY(installedRow(installed, "MinionPlain").value("invalid").toBool());
+    }
+
+    void minionSearchListsAllAndMatchesTitle() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(writeAddonManifest(addon, "MinionAddon", "Minion Addon", "1.0.0",
+                                   "## DependsOn: MinionLib\n"));
+        QVERIFY(writeAddonManifest(addon, "MinionLib", "Minion Library", "1.0.0",
+                                   "## IsLibrary: true\n"));
+        QVERIFY(makeAddonDir(addon + "/MinionMystery"));
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        Installer installer(&index);
+        installer.setAddonDir(addon);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+
+        QCOMPARE(installed.search(QString(), false).size(), 3);
+        const QVariantList byTitle = installed.search(QStringLiteral("minion library"), false);
+        QCOMPARE(byTitle.size(), 1);
+        QCOMPARE(byTitle.first().toMap().value("key").toString(), QString("MinionLib"));
+        const QVariantList byMainTitle = installed.search(QStringLiteral("Minion Addon"), false);
+        QCOMPARE(byMainTitle.size(), 1);
+        QCOMPARE(byMainTitle.first().toMap().value("key").toString(), QString("MinionAddon"));
+        QVERIFY(installed.search(QStringLiteral("no such addon"), false).isEmpty());
+    }
+
+    void minionAddonsSurviveRestart() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(writeAddonManifest(addon, "MinionAddon", "Minion Addon", "1.0.0",
+                                   "## DependsOn: MinionLib\n"));
+        QVERIFY(writeAddonManifest(addon, "MinionLib", "Minion Library", "1.0.0",
+                                   "## IsLibrary: true\n"));
+        QVERIFY(makeAddonDir(addon + "/MinionMystery"));
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        Installer firstInstaller(&index);
+        firstInstaller.setAddonDir(addon);
+        InstalledModel first(&index, &firstInstaller);
+        first.setAddonDir(addon);
+        QCOMPARE(first.count(), 3);
+
+        Installer secondInstaller(&index);
+        secondInstaller.setAddonDir(addon);
+        InstalledModel second(&index, &secondInstaller);
+        second.setAddonDir(addon);
+        QCOMPARE(second.count(), first.count());
+        QCOMPARE(second.addons().size(), 3);
+        QVERIFY(!installedRow(second, "MinionAddon").isEmpty());
+        QVERIFY(!installedRow(second, "MinionLib").isEmpty());
+        QVERIFY(installedRow(second, "MinionMystery").value("invalid").toBool());
+        QCOMPARE(second.addons().first().toMap().value("key").toString(),
+                 first.addons().first().toMap().value("key").toString());
+    }
+
+    void minionRemoveBacksUpAndKeepsOtherFolders() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        const QString backups = home.filePath("backups");
+        QVERIFY(writeAddonManifest(addon, "MinionAddon", "Minion Addon", "1.0.0",
+                                   "## DependsOn: MinionLib\n"));
+        QVERIFY(write(addon + "/MinionAddon/data.lua", "minion payload"));
+        QVERIFY(writeAddonManifest(addon, "MinionLib", "Minion Library", "1.0.0",
+                                   "## IsLibrary: true\n"));
+        QVERIFY(makeAddonDir(addon + "/MinionMystery"));
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        Installer installer(&index);
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        installed.setBackupDir(backups);
+        installed.setAddonDir(addon);
+        QCOMPARE(installed.count(), 3);
+
+        QVERIFY(installed.remove("MinionAddon"));
+        QVERIFY(!QFileInfo::exists(addon + "/MinionAddon"));
+        QVERIFY(QFileInfo::exists(addon + "/MinionLib/MinionLib.txt"));
+        QVERIFY(QFileInfo::exists(addon + "/MinionMystery"));
+        QCOMPARE(installed.count(), 2);
+        QVERIFY(installed.statusMessage().contains(QStringLiteral("Removed Minion Addon")));
+
+        const QStringList stamps = QDir(backups + "/addons").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QCOMPARE(stamps.size(), 1);
+        const QString stamp = backups + "/addons/" + stamps.first();
+        QVERIFY(QFileInfo::exists(stamp + "/MinionAddon/data.lua"));
+        const QJsonObject record = readCatalog(stamp + "/manifest.json");
+        QCOMPARE(record.value("type").toString(), QString("remove"));
+        QCOMPARE(record.value("uid").toString(), QString());
+        QCOMPARE(record.value("folders").toArray().first().toString(), QString("MinionAddon"));
+    }
 };
 
 
