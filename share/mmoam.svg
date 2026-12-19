@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- An Ayleid stone arch: two piers, two sharp slopes and a central
+       keystone trace the letter M. -->
+  <path fill="#2f343e" fill-rule="evenodd" d="M4 58 V14 L32 38 L60 14 V58 H50 V28 L32 46 L14 28 V58 Z"/>
+  <path fill="#e9e3d2" d="M4 14 L32 38 L28 44 L4 23 Z M60 14 L32 38 L36 44 L60 23 Z"/>
+  <path fill="#ffd60a" d="M32 30 L39 38 L32 46 L25 38 Z"/>
+  <path fill="#e9e3d2" d="M14 52 H24 V58 H14 Z M40 52 H50 V58 H40 Z"/>
+</svg>

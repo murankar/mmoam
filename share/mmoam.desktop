@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MMO Addon Manager
+Name[da]=MMO Addon Manager
+Comment=Manage Elder Scrolls Online add-ons
+Comment[da]=Administrer add-ons til Elder Scrolls Online
+Exec=mmoam %f
+Icon=mmoam
+Terminal=false
+Categories=Utility;
+StartupWMClass=mmoam
