@@ -19,7 +19,7 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property bool typing: addonField.activeFocus || backupField.activeFocus
+    readonly property bool typing: addonField.activeFocus || backupField.activeFocus || (win.section === 0 && browsePage.searchActive)
     property int section: 0
     property bool firstRunDismissed: false
 
@@ -29,6 +29,10 @@ ApplicationWindow {
     }
 
     Component.onCompleted: if (!backend.setupComplete) firstRun.open()
+    onSectionChanged: {
+        if (win.section === 0) browsePage.focusSearch()
+        else browsePage.releaseFocus()
+    }
     Connections {
         target: backend
         function onSetupCompleteChanged() {
@@ -47,6 +51,9 @@ ApplicationWindow {
     Shortcut { sequence: "4"; enabled: !win.typing; onActivated: win.section = 3 }
     Shortcut { sequence: "5"; enabled: !win.typing; onActivated: win.section = 4 }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: aboutDialog.open() }
+    Shortcut { sequence: "Space"; enabled: win.section === 0 && !win.typing; onActivated: browsePage.toggleCurrent() }
+    Shortcut { sequence: "Return"; enabled: win.section === 0 && !win.typing && browsePage.selectedCount > 0; onActivated: browsePage.installSelected() }
+    Shortcut { sequence: "Ctrl+R"; enabled: win.section === 0; onActivated: browsePage.refresh() }
     Shortcut {
         sequence: "Escape"
         enabled: !win.typing
@@ -157,25 +164,21 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     currentIndex: win.section
 
-                    // Browse: the real work arrives in the next milestone.
+                    // Browse: search, filter and install selected add-ons.
                     Item {
-                        ColumnLayout {
+                        id: browsePage
+                        property alias searchActive: browse.searchActive
+                        property alias selectedCount: browse.selectedCount
+                        function toggleCurrent() { browse.toggleCurrent() }
+                        function installSelected() { browse.installSelected() }
+                        function refresh() { browse.refresh() }
+                        function focusSearch() { browse.focusSearch() }
+                        function releaseFocus() { browse.releaseFocus() }
+
+                        BrowseView {
+                            id: browse
                             anchors.fill: parent
-                            anchors.margins: 32
-                            spacing: 12
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("Browse add-ons")
-                                font.pixelSize: 28
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("Search, install and update add-ons. Coming in the next milestone.")
-                                wrapMode: Text.Wrap
-                                color: theme.colors.muted || theme.foreground
-                            }
-                            Item { Layout.fillHeight: true }
+                            onOpenSettingsRequested: win.section = 3
                         }
                     }
 
@@ -476,6 +479,9 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "1–5", action: qsTr("Switch sections") },
+                    { keys: "Space", action: qsTr("Toggle the selected add-on") },
+                    { keys: "Return", action: qsTr("Install selected add-ons") },
+                    { keys: "Ctrl+R", action: qsTr("Refresh the catalog") },
                     { keys: "Ctrl+,", action: qsTr("Open Settings") },
                     { keys: "A", action: qsTr("About this app") },
                     { keys: "?", action: qsTr("Show or hide the shortcuts") },

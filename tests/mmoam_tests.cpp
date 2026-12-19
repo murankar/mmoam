@@ -1,4 +1,7 @@
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
+#include <QHostAddress>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -12,11 +15,18 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <archive.h>
+#include <archive_entry.h>
+
+#include "addonindex.h"
 #include "backend.h"
 #include "filepicker.h"
+#include "installer.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -179,6 +189,158 @@ public:
     QUrl result;
     QStringList titles;
     QList<QUrl> starts;
+};
+
+
+QJsonObject envelope(qint64 fetched, const QJsonValue &data) {
+    QJsonObject object;
+    object.insert("fetched", fetched);
+    object.insert("data", data);
+    return object;
+}
+
+QJsonObject oldEnvelope(const QJsonValue &data) {
+    return envelope(QDateTime::currentMSecsSinceEpoch() - AddonIndex::kMaxAgeMs - 1000, data);
+}
+
+QJsonArray fixtureAddons() {
+    auto addon = [](const QString &uid, const QString &name, const QString &author, const QString &category,
+                    const QString &dir) {
+        QJsonObject object;
+        object.insert("UID", uid);
+        object.insert("UICATID", category);
+        object.insert("UIName", name);
+        object.insert("UIAuthorName", author);
+        object.insert("UIVersion", QStringLiteral("2.0"));
+        object.insert("UIDate", QDateTime::currentMSecsSinceEpoch());
+        object.insert("UIDownloadTotal", QStringLiteral("1000"));
+        object.insert("UIDownloadMonthly", QStringLiteral("50"));
+        object.insert("UIFavoriteTotal", QStringLiteral("10"));
+        object.insert("UIDir", QJsonArray{dir});
+        object.insert("UIFileInfoURL", QStringLiteral("https://www.esoui.com/info") + uid);
+        return object;
+    };
+    return QJsonArray{addon("1", "LibAddonMenu", "sirinsidiator", "53", "LibAddonMenu-2.0"),
+                      addon("2", "SkyUI", "schlangster", "54", "SkyUI"),
+                      addon("3", "Dressing Room", "Kris Takahashi", "53", "DressingRoom")};
+}
+
+QJsonArray fixtureCategories() {
+    auto category = [](const QString &id, const QString &title, const QString &count) {
+        QJsonObject object;
+        object.insert("UICATID", id);
+        object.insert("UICATTitle", title);
+        object.insert("UICATFileCount", count);
+        return object;
+    };
+    return QJsonArray{category("53", "Libraries", "2"), category("54", "UI", "1")};
+}
+
+void writeFixture(const QString &cache) {
+    QDir().mkpath(cache);
+    write(cache + "/index.json", QJsonDocument(envelope(QDateTime::currentMSecsSinceEpoch(), fixtureAddons())).toJson());
+    write(cache + "/categories.json",
+          QJsonDocument(envelope(QDateTime::currentMSecsSinceEpoch(), fixtureCategories())).toJson());
+}
+
+QJsonObject detailObject(const QString &uid, const QString &md5, const QString &url, const QStringList &dirs) {
+    QJsonObject object;
+    object.insert("UID", uid);
+    object.insert("UIDownload", url);
+    object.insert("UIFileName", uid + ".zip");
+    object.insert("UIMD5", md5);
+    object.insert("UIDescription", QStringLiteral("A fixture add-on."));
+    object.insert("UIChangeLog", QStringLiteral("Initial release."));
+    QJsonArray array;
+    for (const QString &dir : dirs)
+        array << dir;
+    object.insert("UIDir", array);
+    return object;
+}
+
+void writeDetails(const QString &cache, const QString &uid, const QString &md5, const QString &url,
+                  const QStringList &dirs) {
+    QDir().mkpath(cache + "/details");
+    const QJsonArray data{detailObject(uid, md5, url, dirs)};
+    write(cache + "/details/" + uid + ".json",
+          QJsonDocument(envelope(QDateTime::currentMSecsSinceEpoch(), data)).toJson());
+}
+
+// A real zip archive, written with the same libarchive the installer reads.
+QByteArray makeZip(const QList<QPair<QString, QByteArray>> &files,
+                   const QList<QPair<QString, QString>> &links = {}) {
+    QTemporaryDir dir;
+    const QString path = dir.filePath("fixture.zip");
+    archive *writer = archive_write_new();
+    if (!writer)
+        return {};
+    archive_write_set_format_zip(writer);
+    if (archive_write_open_filename(writer, path.toUtf8().constData()) != ARCHIVE_OK) {
+        archive_write_free(writer);
+        return {};
+    }
+    auto add = [&](const QString &name, mode_t type, const QByteArray &content, const QString &target) {
+        archive_entry *entry = archive_entry_new();
+        archive_entry_set_pathname(entry, name.toUtf8().constData());
+        archive_entry_set_filetype(entry, type);
+        archive_entry_set_perm(entry, 0644);
+        archive_entry_set_size(entry, type == AE_IFREG ? content.size() : 0);
+        if (type == AE_IFLNK)
+            archive_entry_set_symlink(entry, target.toUtf8().constData());
+        const bool ok = archive_write_header(writer, entry) == ARCHIVE_OK;
+        if (ok && type == AE_IFREG)
+            archive_write_data(writer, content.constData(), content.size());
+        archive_entry_free(entry);
+        return ok;
+    };
+    bool ok = true;
+    for (const auto &file : files)
+        ok = ok && add(file.first, AE_IFREG, file.second, QString());
+    for (const auto &link : links)
+        ok = ok && add(link.first, AE_IFLNK, QByteArray(), link.second);
+    archive_write_close(writer);
+    archive_write_free(writer);
+    if (!ok)
+        return {};
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+// A tiny HTTP server: every test uses its own port, so no real network and no
+// fixed fixture files are needed.
+class FixtureServer : public QTcpServer {
+public:
+    QHash<QString, QByteArray> routes;
+    QStringList hits;
+
+    QString baseUrl() const { return QStringLiteral("http://127.0.0.1:%1").arg(serverPort()); }
+
+protected:
+    void incomingConnection(qintptr descriptor) override {
+        auto *socket = new QTcpSocket(this);
+        if (!socket->setSocketDescriptor(descriptor)) {
+            delete socket;
+            return;
+        }
+        QByteArray buffer;
+        connect(socket, &QTcpSocket::readyRead, socket, [this, socket, buffer]() mutable {
+            buffer += socket->readAll();
+            const int end = buffer.indexOf("\r\n\r\n");
+            if (end < 0)
+                return;
+            const QString path = QString::fromLatin1(buffer.left(end)).section(' ', 1, 1);
+            hits << path;
+            const bool found = routes.contains(path);
+            const QByteArray body = found ? routes.value(path) : QByteArray("not found");
+            QByteArray response = found ? "HTTP/1.1 200 OK\r\n" : "HTTP/1.1 404 Not Found\r\n";
+            response += "Content-Type: application/octet-stream\r\nContent-Length: "
+                        + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+            socket->write(response);
+            socket->flush();
+            socket->disconnectFromHost();
+        });
+        connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+    }
 };
 
 } // namespace
@@ -536,14 +698,248 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
-    void windowLoadsAndGatesFirstRun() {
+    void indexParsesCachesAndFindsStaleData() {
+        QTemporaryDir cache;
+        writeFixture(cache.path());
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        QCOMPARE(index.count(), 3);
+        QCOMPARE(index.addons().first().toMap().value("name").toString(), QString("LibAddonMenu"));
+        QCOMPARE(index.addons().first().toMap().value("category").toString(), QString("Libraries"));
+        QCOMPARE(index.addons().first().toMap().value("downloads").toLongLong(), 1000);
+        QCOMPARE(index.categories().size(), 2);
+        QVERIFY(!index.lastUpdated().isEmpty());
+        QVERIFY(!index.stale());
+        QVERIFY(!index.loading());
+
+        // A hand-written old cache is stale; a recent one is not.
+        write(cache.filePath("index.json"), QJsonDocument(oldEnvelope(fixtureAddons())).toJson());
+        AddonIndex stale(cache.path(), "http://127.0.0.1:1");
+        QVERIFY(stale.stale());
+
+        QTemporaryDir fresh;
+        write(fresh.filePath("index.json"), QJsonDocument(envelope(QDateTime::currentMSecsSinceEpoch(), fixtureAddons())).toJson());
+        AddonIndex current(fresh.path(), "http://127.0.0.1:1");
+        QVERIFY(!current.stale());
+    }
+
+    void indexRefreshesFromServerAndFallsBackOnError() {
+        QTemporaryDir cache;
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/filelist.json", QJsonDocument(fixtureAddons()).toJson());
+        server.routes.insert("/categorylist.json", QJsonDocument(fixtureCategories()).toJson());
+
+        AddonIndex index(cache.path(), server.baseUrl());
+        QSignalSpy refreshed(&index, &AddonIndex::refreshed);
+        index.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(refreshed.count() > 0, 5000);
+        QVERIFY(refreshed.first().at(0).toBool());
+        QCOMPARE(index.count(), 3);
+        QVERIFY(QFileInfo::exists(cache.filePath("index.json")));
+        QVERIFY(QFileInfo::exists(cache.filePath("categories.json")));
+        QVERIFY(!index.refreshing());
+
+        // A broken refresh keeps the old data and reports the error in-window.
+        server.routes.remove("/filelist.json");
+        index.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!index.refreshing(), 5000);
+        QCOMPARE(index.count(), 3);
+        QVERIFY(!index.error().isEmpty());
+        QVERIFY(index.error().contains(QStringLiteral("Could not refresh")));
+    }
+
+    void searchFiltersNameAuthorCategoryAndInstalled() {
+        QTemporaryDir cache;
+        writeFixture(cache.path());
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        QCOMPARE(index.search("lib", "", 0).size(), 1);
+        QCOMPARE(index.search("SIRIN", "", 0).first().toMap().value("uid").toString(), QString("1"));
+        QCOMPARE(index.search("", "54", 0).size(), 1);
+        QCOMPARE(index.search("a", "53", 0).size(), 2);
+        QCOMPARE(index.search("", "", 1).size(), 0);
+        QCOMPARE(index.search("", "", 2).size(), 3);
+
+        index.setInstalledFolders({"DressingRoom"});
+        QCOMPARE(index.search("", "", 1).size(), 1);
+        QCOMPARE(index.search("", "", 2).size(), 2);
+        QVERIFY(index.addons().at(2).toMap().value("installed").toBool());
+    }
+
+    void detailsAreFetchedAndCached() {
+        QTemporaryDir cache;
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QJsonObject details = detailObject("1", "0123456789abcdef", server.baseUrl() + "/downloads/1.zip",
+                                                 {"LibAddonMenu-2.0"});
+        server.routes.insert("/filedetails/1.json", QJsonDocument(QJsonArray{details}).toJson());
+        AddonIndex index(cache.path(), server.baseUrl());
+
+        QVariantMap first, second;
+        QString firstError = QStringLiteral("unset"), secondError = QStringLiteral("unset");
+        index.requestDetails("1", [&](const QVariantMap &data, const QString &error) { first = data; firstError = error; });
+        QTRY_VERIFY_WITH_TIMEOUT(firstError != QStringLiteral("unset"), 5000);
+        QCOMPARE(firstError, QString());
+        QCOMPARE(first.value("downloadUrl").toString(), server.baseUrl() + "/downloads/1.zip");
+        QVERIFY(QFileInfo::exists(cache.filePath("details/1.json")));
+        index.requestDetails("1", [&](const QVariantMap &data, const QString &error) { second = data; secondError = error; });
+        QCOMPARE(secondError, QString());
+        QCOMPARE(second.value("md5").toString(), QString("0123456789abcdef"));
+        QCOMPARE(server.hits.filter("/filedetails/1.json").size(), 1);
+
+        // A failed fetch reports an error and leaves the previous cache alone.
+        server.routes.remove("/filedetails/2.json");
+        QString missingError = QStringLiteral("unset");
+        index.requestDetails("2", [&](const QVariantMap &, const QString &error) { missingError = error; });
+        QTRY_VERIFY_WITH_TIMEOUT(missingError != QStringLiteral("unset"), 5000);
+        QVERIFY(!missingError.isEmpty());
+    }
+
+    void installerRejectsBadChecksumAndUnsafePaths() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(QDir().mkpath(addon));
+        const QByteArray goodZip = makeZip({{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", "## Version: 1.0\n"},
+                                            {"LibAddonMenu-2.0/settings.lua", "local x = 1\n"}});
+        const QByteArray slipZip = makeZip({{"../escaped.txt", "oops"}});
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/downloads/1.zip", goodZip);
+        server.routes.insert("/downloads/slip.zip", slipZip);
+
+        AddonIndex index(cache.path(), server.baseUrl());
+        writeDetails(cache.path(), "1", "badbadbad", server.baseUrl() + "/downloads/1.zip", {"LibAddonMenu-2.0"});
+        Installer installer(&index, cache.filePath("installer"));
+        installer.setAddonDir(addon);
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QCOMPARE(installer.items().first().toMap().value("state").toString(), QString("failed"));
+        QVERIFY(installer.items().first().toMap().value("error").toString().contains(QStringLiteral("Checksum")));
+        QVERIFY(!QFileInfo::exists(addon + "/LibAddonMenu-2.0"));
+        QVERIFY(QDir(addon).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+
+        installer.clear();
+        writeDetails(cache.path(), "1", QCryptographicHash::hash(slipZip, QCryptographicHash::Md5).toHex(),
+                     server.baseUrl() + "/downloads/slip.zip", {"LibAddonMenu-2.0"});
+        QSignalSpy second(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(second.count() > 0, 5000);
+        QCOMPARE(installer.items().first().toMap().value("error").toString(),
+                 QString("The archive contains unsafe paths and was rejected."));
+        QVERIFY(!QFileInfo::exists(home.filePath("escaped.txt")));
+        QVERIFY(QDir(addon).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+    }
+
+    void installerRejectsSymlinks() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(QDir().mkpath(addon));
+        const QByteArray linkZip = makeZip({{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", "## Version: 1.0\n"}},
+                                           {{"LibAddonMenu-2.0/link", "/etc/passwd"}});
+        if (linkZip.isEmpty())
+            return; // A zip writer without symlink support cannot make this fixture.
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/downloads/1.zip", linkZip);
+        AddonIndex index(cache.path(), server.baseUrl());
+        writeDetails(cache.path(), "1", QCryptographicHash::hash(linkZip, QCryptographicHash::Md5).toHex(),
+                     server.baseUrl() + "/downloads/1.zip", {"LibAddonMenu-2.0"});
+        Installer installer(&index, cache.filePath("installer"));
+        installer.setAddonDir(addon);
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QCOMPARE(installer.items().first().toMap().value("error").toString(),
+                 QString("The archive contains links or special files and was rejected."));
+        QVERIFY(!QFileInfo::exists(addon + "/LibAddonMenu-2.0"));
+    }
+
+    void installerReplacesExistingFolderAndDetectsInstalled() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(QDir().mkpath(addon + "/LibAddonMenu-2.0"));
+        QVERIFY(write(addon + "/LibAddonMenu-2.0/old.txt", "old"));
+        const QByteArray zip = makeZip({{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", "## Version: 2.0\n"},
+                                        {"LibAddonMenu-2.0/new.txt", "new"}});
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/downloads/1.zip", zip);
+        writeFixture(cache.path());
+        AddonIndex index(cache.path(), server.baseUrl());
+        writeDetails(cache.path(), "1", QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex(),
+                     server.baseUrl() + "/downloads/1.zip", {"LibAddonMenu-2.0"});
+        Installer installer(&index, cache.filePath("installer"));
+        installer.setAddonDir(addon);
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QCOMPARE(installer.items().first().toMap().value("state").toString(), QString("done"));
+        QVERIFY(QFileInfo::exists(addon + "/LibAddonMenu-2.0/new.txt"));
+        QVERIFY(!QFileInfo::exists(addon + "/LibAddonMenu-2.0/old.txt"));
+        QVERIFY(index.installedFolders().contains(QString("LibAddonMenu-2.0")));
+        QCOMPARE(index.search("", "", 1).size(), 1);
+        // No staging or backup debris remains in AddOns.
+        for (const QFileInfo &info : QDir(addon).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+            QVERIFY(!info.fileName().startsWith(QStringLiteral(".mmoam-")));
+    }
+
+    void installerKeepsGoingAfterAFailure() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(QDir().mkpath(addon));
+        const QByteArray good = makeZip({{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", "## Version: 1.0\n"}});
+        const QByteArray other = makeZip({{"SkyUI/SkyUI.txt", "## Version: 5.0\n"}});
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/downloads/1.zip", good);
+        server.routes.insert("/downloads/2.zip", other);
+        writeFixture(cache.path());
+        AddonIndex index(cache.path(), server.baseUrl());
+        writeDetails(cache.path(), "1", QCryptographicHash::hash(good, QCryptographicHash::Md5).toHex(),
+                     server.baseUrl() + "/downloads/1.zip", {"LibAddonMenu-2.0"});
+        // The second add-on has no details route, so only it fails.
+        Installer installer(&index, cache.filePath("installer"));
+        installer.setAddonDir(addon);
+        QSignalSpy states(&installer, &Installer::itemsChanged);
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1", "2"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QCOMPARE(installer.items().size(), 2);
+        QCOMPARE(installer.items().at(0).toMap().value("state").toString(), QString("done"));
+        QCOMPARE(installer.items().at(1).toMap().value("state").toString(), QString("failed"));
+        QVERIFY(!installer.items().at(1).toMap().value("error").toString().isEmpty());
+        QCOMPARE(installer.completed(), 2);
+        QCOMPARE(installer.total(), 2);
+        QVERIFY(!installer.running());
+        QVERIFY(states.count() > 0);
+        QVERIFY(QFileInfo::exists(addon + "/LibAddonMenu-2.0/LibAddonMenu-2.0.txt"));
+        QVERIFY(!installer.items().first().toMap().value("error").toString().contains(QStringLiteral("Checksum")));
+    }
+
+    void browseViewRendersSearchesSelectsAndInstalls() {
         QTemporaryDir dir;
-        Translator translator(dir.path() + "/language");
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        QVERIFY(QDir().mkpath(cache));
+        QVERIFY(QDir().mkpath(addon));
+        writeFixture(cache);
+        const QByteArray zip = makeZip({{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", "## Version: 1.0\n"}});
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/downloads/1.zip", zip);
+        writeDetails(cache, "1", QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex(),
+                     server.baseUrl() + "/downloads/1.zip", {"LibAddonMenu-2.0"});
+
+        Translator translator(dir.filePath("language"));
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend(dir.path() + "/config", dir.path() + "/home");
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
         FakePicker picker;
         backend.setFilePicker(&picker);
+        AddonIndex index(cache, server.baseUrl());
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
 
         QQmlApplicationEngine engine;
         QStringList warnings;
@@ -554,6 +950,81 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *list = item(window->contentItem(), "addonList");
+        QVERIFY(list);
+        QCOMPARE(list->property("count").toInt(), 3);
+        auto *search = item(window->contentItem(), "searchField");
+        QVERIFY(search);
+        QVERIFY(search->property("activeFocus").toBool());
+        search->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_L);
+        QTest::keyClick(window, Qt::Key_I);
+        QTest::keyClick(window, Qt::Key_B);
+        QCOMPARE(list->property("count").toInt(), 1);
+
+        auto *check = item(window->contentItem(), "addonCheck");
+        QVERIFY(check);
+        QVERIFY(QMetaObject::invokeMethod(check, "clicked"));
+        auto *browse = item(window->contentItem(), "browseView");
+        QVERIFY(browse);
+        QCOMPARE(browse->property("selectedCount").toInt(), 1);
+
+        auto *install = item(window->contentItem(), "installSelectedButton");
+        QVERIFY(install);
+        QVERIFY(install->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(install, "clicked"));
+        QTRY_VERIFY_WITH_TIMEOUT(installer.items().size() == 1 && !installer.running(), 5000);
+        QCOMPARE(installer.items().first().toMap().value("state").toString(), QString("done"));
+        QVERIFY(QFileInfo::exists(addon + "/LibAddonMenu-2.0/LibAddonMenu-2.0.txt"));
+
+        // Single-key shortcuts stay quiet while the search field has focus.
+        QTest::keyClick(window, '?');
+        QTest::qWait(100);
+        QVERIFY(!window->findChild<QObject *>("help")->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(browse, "releaseFocus"));
+        auto *help = window->findChild<QObject *>("help");
+        QVERIFY(help);
+        QTest::keyClick(window, '?');
+        QTRY_VERIFY(help->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void windowLoadsAndGatesFirstRun() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/config", dir.path() + "/home");
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(dir.filePath("cache"));
+        Installer installer(&index, dir.filePath("installer"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("installer", &installer);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -586,9 +1057,11 @@ private slots:
         QCOMPARE(aboutText->property("text").toString(),
                  QString("MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0"));
 
-        QTest::keyClick(window, '?');
+        // A search field owns the keyboard on Browse, so single-key
+        // shortcuts are off until focus moves elsewhere.
         auto *help = window->findChild<QObject *>("help");
         QVERIFY(help);
+        QTest::keyClick(window, '?');
         QTRY_VERIFY(help->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());

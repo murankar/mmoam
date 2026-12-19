@@ -36,11 +36,18 @@ QStringList libraryFolders(const QStringList &steamapps) {
     return folders;
 }
 
+// An explicit config dir lets the look harness show a configured window
+// without touching the user's settings.
+QString defaultConfigDir() {
+    const QString fromEnv = qEnvironmentVariable("MMOAM_CONFIG_DIR");
+    return fromEnv.isEmpty() ? QDir::homePath() + "/.config/mmoam" : fromEnv;
+}
+
 } // namespace
 
 Backend::Backend(const QString &configDir, const QString &homeDir, QObject *parent)
     : QObject(parent),
-      m_configDir(QDir::cleanPath(configDir.isEmpty() ? QDir::homePath() + "/.config/mmoam" : configDir)),
+      m_configDir(QDir::cleanPath(configDir.isEmpty() ? defaultConfigDir() : configDir)),
       m_homeDir(QDir::cleanPath(homeDir.isEmpty() ? QDir::homePath() : homeDir)) {
     loadSettings();
     // Found locations are offered in Settings; none is ever applied silently.

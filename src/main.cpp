@@ -10,7 +10,9 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "addonindex.h"
 #include "backend.h"
+#include "installer.h"
 #include "portalfilepicker.h"
 #include "theme.h"
 #include "translator.h"
@@ -35,6 +37,13 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+    AddonIndex addonIndex;
+    Installer installer(&addonIndex);
+    // Add-ons are installed into the folder kept in settings; connect before
+    // the window opens so startup detection and later saves agree.
+    installer.setAddonDir(backend.addonDir());
+    QObject::connect(&backend, &Backend::addonDirChanged, &installer,
+                     [&] { installer.setAddonDir(backend.addonDir()); });
     // Directory picks go through the XDG portal, never Qt's own dialog.
     PortalFilePicker picker;
     backend.setFilePicker(&picker);
@@ -44,9 +53,14 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("addonIndex", &addonIndex);
+    engine.rootContext()->setContextProperty("installer", &installer);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    // A fetch is asynchronous and holds its own event-loop lock.
+    addonIndex.refreshIfStale();
 
     // `omarchy agent look app` runs the app offscreen with these set, to see
     // the window without a display: size it to OMARCHY_LOOK_SIZE when given,
