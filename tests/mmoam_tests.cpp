@@ -360,8 +360,12 @@ QVariantMap installedRow(const InstalledModel &model, const QString &key) {
 }
 
 // A real zip archive, written with the same libarchive the installer reads.
+// Optional per-entry modes and explicit directory entries default to the old
+// behavior (0644 entries, no directory entries) when omitted.
 QByteArray makeZip(const QList<QPair<QString, QByteArray>> &files,
-                   const QList<QPair<QString, QString>> &links = {}) {
+                   const QList<QPair<QString, QString>> &links = {},
+                   const QHash<QString, mode_t> &modes = {},
+                   const QStringList &directories = {}) {
     QTemporaryDir dir;
     const QString path = dir.filePath("fixture.zip");
     archive *writer = archive_write_new();
@@ -372,11 +376,12 @@ QByteArray makeZip(const QList<QPair<QString, QByteArray>> &files,
         archive_write_free(writer);
         return {};
     }
-    auto add = [&](const QString &name, mode_t type, const QByteArray &content, const QString &target) {
+    auto add = [&](const QString &name, mode_t type, const QByteArray &content, const QString &target,
+                   mode_t perm) {
         archive_entry *entry = archive_entry_new();
         archive_entry_set_pathname(entry, name.toUtf8().constData());
         archive_entry_set_filetype(entry, type);
-        archive_entry_set_perm(entry, 0644);
+        archive_entry_set_perm(entry, perm);
         archive_entry_set_size(entry, type == AE_IFREG ? content.size() : 0);
         if (type == AE_IFLNK)
             archive_entry_set_symlink(entry, target.toUtf8().constData());
@@ -387,10 +392,15 @@ QByteArray makeZip(const QList<QPair<QString, QByteArray>> &files,
         return ok;
     };
     bool ok = true;
+    for (const QString &directory : directories) {
+        const QString name = directory.endsWith(QLatin1Char('/')) ? directory : directory + QLatin1Char('/');
+        const mode_t perm = modes.contains(directory) ? modes.value(directory) : modes.value(name, 0755);
+        ok = ok && add(name, AE_IFDIR, QByteArray(), QString(), perm);
+    }
     for (const auto &file : files)
-        ok = ok && add(file.first, AE_IFREG, file.second, QString());
+        ok = ok && add(file.first, AE_IFREG, file.second, QString(), modes.value(file.first, 0644));
     for (const auto &link : links)
-        ok = ok && add(link.first, AE_IFLNK, QByteArray(), link.second);
+        ok = ok && add(link.first, AE_IFLNK, QByteArray(), link.second, modes.value(link.first, 0644));
     archive_write_close(writer);
     archive_write_free(writer);
     if (!ok)
@@ -6279,6 +6289,80 @@ end
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+    }
+
+    void installerExtractsRestrictiveZipPermissions() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        const QString backups = home.filePath("backups");
+        QVERIFY(QDir().mkpath(addon));
+        const QByteArray firstZip = makeZip(
+            {{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", "## Title: LibAddonMenu\n## Version: 1.0\n"},
+             {"LibAddonMenu-2.0/settings.lua", "local x = 1\n"}},
+            {},
+            {{"LibAddonMenu-2.0", 0500},
+             {"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", 0400},
+             {"LibAddonMenu-2.0/settings.lua", 0400}},
+            {"LibAddonMenu-2.0"});
+        QVERIFY(!firstZip.isEmpty());
+
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString url = server.baseUrl() + "/downloads/1.zip";
+        server.routes.insert("/downloads/1.zip", firstZip);
+        writeFixture(cache.path());
+        AddonIndex index(cache.path(), server.baseUrl());
+        writeDetails(cache.path(), "1", QCryptographicHash::hash(firstZip, QCryptographicHash::Md5).toHex(), url,
+                     {"LibAddonMenu-2.0"});
+        Installer installer(&index, cache.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(finished.first().at(0).toBool());
+        QCOMPARE(installer.items().first().toMap().value("state").toString(), QString("done"));
+        const QString folder = addon + "/LibAddonMenu-2.0";
+        QVERIFY(QFileInfo::exists(folder + "/LibAddonMenu-2.0.txt"));
+        QVERIFY(QFileInfo::exists(folder + "/settings.lua"));
+        QVERIFY(QFileInfo(folder).permissions().testFlag(QFile::WriteOwner));
+        QVERIFY(QFileInfo(folder).permissions().testFlag(QFile::ExeOwner));
+        QVERIFY(QFileInfo(folder + "/LibAddonMenu-2.0.txt").permissions().testFlag(QFile::WriteOwner));
+        QVERIFY(write(folder + "/probe.txt", "probe"));
+        QVERIFY(QFile::remove(folder + "/probe.txt"));
+
+        const QByteArray secondZip = makeZip(
+            {{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", "## Title: LibAddonMenu\n## Version: 2.0\n"},
+             {"LibAddonMenu-2.0/new.txt", "new"}},
+            {},
+            {{"LibAddonMenu-2.0", 0500},
+             {"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", 0400},
+             {"LibAddonMenu-2.0/new.txt", 0400}},
+            {"LibAddonMenu-2.0"});
+        QVERIFY(!secondZip.isEmpty());
+        server.routes.insert("/downloads/1.zip", secondZip);
+        writeDetails(cache.path(), "1", QCryptographicHash::hash(secondZip, QCryptographicHash::Md5).toHex(), url,
+                     {"LibAddonMenu-2.0"});
+        QSignalSpy updated(&installer, &Installer::finished);
+        installer.update({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(updated.count() > 0, 5000);
+        QVERIFY(updated.first().at(0).toBool());
+        QCOMPARE(installer.items().first().toMap().value("state").toString(), QString("done"));
+        QVERIFY(QFileInfo::exists(folder + "/new.txt"));
+        QVERIFY(!QFileInfo::exists(folder + "/settings.lua"));
+        QVERIFY(QFileInfo(folder).permissions().testFlag(QFile::WriteOwner));
+        QVERIFY(write(folder + "/probe.txt", "probe"));
+        QVERIFY(QFile::remove(folder + "/probe.txt"));
+
+        const QStringList stamps = QDir(backups + "/addons").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QCOMPARE(stamps.size(), 1);
+        const QString stamp = backups + "/addons/" + stamps.first();
+        QVERIFY(QFileInfo::exists(stamp + "/LibAddonMenu-2.0/settings.lua"));
+        const QJsonObject record = readCatalog(stamp + "/manifest.json");
+        QCOMPARE(record.value("type").toString(), QString("update"));
+        QCOMPARE(record.value("uid").toString(), QString("1"));
+        QCOMPARE(record.value("folders").toArray().first().toString(), QString("LibAddonMenu-2.0"));
     }
 
 };

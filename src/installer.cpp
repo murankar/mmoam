@@ -82,9 +82,21 @@ QString unpackZip(const QString &zip, const QString &staging) {
         if ((type != AE_IFREG && type != AE_IFDIR) || archive_entry_hardlink(entry) != nullptr)
             return QStringLiteral("unsupported");
 
+        // ESOUI zips often carry restrictive Unix modes (e.g. 0500 dirs,
+        // 0400 files). The disk writer applies each entry's permissions as it
+        // goes, so make sure the owner can still write into every extracted
+        // directory and update every file, while keeping the other bits.
+        mode_t perm = archive_entry_perm(entry);
+        if (type == AE_IFDIR)
+            perm |= 0700;
+        else if (type == AE_IFREG)
+            perm |= 0600;
+        archive_entry_set_perm(entry, perm);
+
         const QByteArray target = (staging + QLatin1Char('/') + name).toUtf8();
         archive_entry_set_pathname(entry, target.constData());
-        if (archive_write_header(writer.handle, entry) != ARCHIVE_OK)
+        const int headerStatus = archive_write_header(writer.handle, entry);
+        if (headerStatus != ARCHIVE_OK && headerStatus != ARCHIVE_WARN)
             return QStringLiteral("corrupt");
         if (type == AE_IFREG) {
             const void *buffer = nullptr;
@@ -97,7 +109,9 @@ QString unpackZip(const QString &zip, const QString &staging) {
             if (status != ARCHIVE_EOF)
                 return QStringLiteral("corrupt");
         }
-        archive_write_finish_entry(writer.handle);
+        const int finishStatus = archive_write_finish_entry(writer.handle);
+        if (finishStatus != ARCHIVE_OK && finishStatus != ARCHIVE_WARN)
+            return QStringLiteral("corrupt");
     }
     return status == ARCHIVE_EOF ? QString() : QStringLiteral("corrupt");
 }
