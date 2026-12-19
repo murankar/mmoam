@@ -7,6 +7,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -308,17 +309,29 @@ SavedVarsInfo backupSavedVars(const QString &backupDir, const QString &serverDir
         addon.variables = entry.savedVariables + entry.savedVariablesPerCharacter;
         for (const QString &variable : addon.variables)
             known.insert(variable.trimmed().toCaseFolded());
+        // ESO names the SavedVariables file after the add-on folder, so a
+        // folder whose file exists is mapped too.
+        known.insert(addon.folder.toCaseFolded());
         addons << addon;
     }
     const QString stagedVars = stage + QStringLiteral("/SavedVariables");
+    QHash<QString, QString> luaFiles;
+    const QFileInfoList topLua = QDir(stagedVars).entryInfoList({QStringLiteral("*.lua")}, QDir::Files);
+    for (const QFileInfo &file : topLua)
+        luaFiles.insert(file.completeBaseName().toCaseFolded(), file.fileName());
     QJsonArray addonArray;
     for (const AddonVariables &addon : addons) {
         QStringList files;
-        for (const QString &variable : addon.variables) {
-            const QString name = variable.trimmed() + QStringLiteral(".lua");
-            if (QFileInfo::exists(stagedVars + QLatin1Char('/') + name))
+        auto addFile = [&](const QString &name) {
+            if (!name.isEmpty() && !files.contains(name, Qt::CaseInsensitive))
                 files << name;
+        };
+        for (const QString &variable : addon.variables) {
+            const QString name = variable.trimmed();
+            if (!name.isEmpty())
+                addFile(luaFiles.value(name.toCaseFolded()));
         }
+        addFile(luaFiles.value(addon.folder.toCaseFolded()));
         if (files.isEmpty())
             continue;
         QJsonObject object;

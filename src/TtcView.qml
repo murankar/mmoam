@@ -350,6 +350,10 @@ Item {
                         clip: true
                         spacing: 6
                         model: ttcView.priceSearchApi ? ttcView.priceSearchApi.results : []
+                        ScrollBar.vertical: ScrollBar {
+                            objectName: "ttcPriceResultsScrollBar"
+                            policy: ScrollBar.AsNeeded
+                        }
                         delegate: Item {
                             id: priceRow
                             objectName: "ttcPriceRow"
@@ -497,6 +501,10 @@ Item {
                         clip: true
                         spacing: 6
                         model: ttcView.traderSearchApi ? ttcView.traderSearchApi.results : []
+                        ScrollBar.vertical: ScrollBar {
+                            objectName: "ttcTraderResultsScrollBar"
+                            policy: ScrollBar.AsNeeded
+                        }
                         delegate: Item {
                             id: traderRow
                             objectName: "ttcTraderRow"

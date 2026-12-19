@@ -27,14 +27,44 @@ Item {
         border.width: 1
     }
 
+    RowLayout {
+        id: detailHeader
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.topMargin: 6
+        anchors.leftMargin: 6
+        anchors.rightMargin: 6
+        spacing: 4
+
+        Item { Layout.fillWidth: true }
+        Button {
+            id: detailCloseButton
+            objectName: "detailCloseButton"
+            text: qsTr("Close")
+            focusPolicy: Qt.NoFocus
+            Material.roundedScale: theme.radius
+            onClicked: addonDetails.close()
+        }
+    }
+
     Flickable {
         id: flick
         objectName: "detailsFlickable"
-        anchors.fill: parent
-        anchors.margins: 6
+        anchors.top: detailHeader.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 6
+        anchors.rightMargin: 6
+        anchors.bottomMargin: 6
         clip: true
         contentWidth: width
         contentHeight: Math.max(content.implicitHeight + 8, flick.height)
+        ScrollBar.vertical: ScrollBar {
+            objectName: "detailsScrollBar"
+            policy: ScrollBar.AsNeeded
+        }
 
         ColumnLayout {
             id: content
@@ -289,13 +319,6 @@ Item {
                     }
                 }
 
-                Button {
-                    objectName: "detailCloseButton"
-                    text: qsTr("Close")
-                    focusPolicy: Qt.NoFocus
-                    Material.roundedScale: theme.radius
-                    onClicked: addonDetails.close()
-                }
             }
             Item { Layout.fillHeight: true }
         }

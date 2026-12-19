@@ -773,7 +773,7 @@ ApplicationWindow {
         title: qsTr("Install dependencies?")
         Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius
-        implicitWidth: 600
+        implicitWidth: 640
         background: Rectangle {
             color: theme.background
             border.color: theme.colors.selection

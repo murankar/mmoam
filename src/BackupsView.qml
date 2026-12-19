@@ -225,6 +225,10 @@ Item {
             model: backups.rows
             spacing: 2
             currentIndex: -1
+            ScrollBar.vertical: ScrollBar {
+                objectName: "backupsListScrollBar"
+                policy: ScrollBar.AsNeeded
+            }
             delegate: Item {
                 id: row
                 required property var modelData
@@ -370,6 +374,10 @@ Item {
             clip: true
             contentWidth: width
             contentHeight: restoreColumn.implicitHeight
+            ScrollBar.vertical: ScrollBar {
+                objectName: "restoreAreaScrollBar"
+                policy: ScrollBar.AsNeeded
+            }
             Keys.onEscapePressed: backupManager.cancelRestore()
             ColumnLayout {
                 id: restoreColumn

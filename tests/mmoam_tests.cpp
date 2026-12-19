@@ -6560,6 +6560,9 @@ end
         auto *dialog = window->findChild<QObject *>("dependencyDialog");
         QVERIFY(dialog);
         QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY2(dialog->property("implicitWidth").toReal() >= 640,
+                 qPrintable(QString("dependency dialog is too narrow: %1")
+                                .arg(dialog->property("implicitWidth").toReal())));
 
         auto *panel = qobject_cast<QQuickItem *>(dialog->property("background").value<QObject *>());
         QVERIFY(panel);
@@ -7044,6 +7047,264 @@ end
         QVERIFY(row.value("missingDependencies").toStringList().isEmpty());
         QVERIFY(row.value("missingDependencyDetails").toList().isEmpty());
         QCOMPARE(installed.missingDependenciesCount(), 0);
+    }
+
+    void savedVarsBackupAttributesFilesByFolderAndVariable() {
+        QTemporaryDir home, target;
+        const QString server = home.filePath("ESO/live");
+        const QString addon = server + "/AddOns";
+        const QString vars = backup::savedVarsDir(server);
+        QVERIFY(QDir().mkpath(vars));
+        QVERIFY(write(vars + "/Foo.lua", "foo saved vars"));
+        QVERIFY(write(vars + "/BarVars.lua", "bar saved vars"));
+        QVERIFY(write(vars + "/Unknown.lua", "stray data"));
+        QVERIFY(writeAddonManifest(addon, "Foo", "Foo Addon", "1.0",
+                                   "## SavedVariables: FooVars\n"));
+        QVERIFY(writeAddonManifest(addon, "Bar", "Bar Addon", "1.0",
+                                   "## SavedVariables: BarVars\n"));
+
+        const backup::SavedVarsInfo info = backup::backupSavedVars(target.path(), server, addon,
+                                                                   "manual", 1700000010000LL);
+        QVERIFY2(info.ok, qPrintable(info.error));
+        QCOMPARE(info.addonFolders, QStringList({QStringLiteral("Bar"), QStringLiteral("Foo")}));
+        QCOMPARE(info.addonNames, QStringList({QStringLiteral("Bar Addon"), QStringLiteral("Foo Addon")}));
+
+        const QJsonObject record = readCatalog(info.dir + "/manifest.json");
+        const QJsonArray addons = record.value("addons").toArray();
+        QCOMPARE(addons.size(), 2);
+        QJsonObject foo;
+        QJsonObject bar;
+        for (const QJsonValue &value : addons) {
+            const QJsonObject entry = value.toObject();
+            if (entry.value("folder").toString() == QStringLiteral("Foo"))
+                foo = entry;
+            else if (entry.value("folder").toString() == QStringLiteral("Bar"))
+                bar = entry;
+        }
+        QVERIFY(!foo.isEmpty());
+        QCOMPARE(foo.value("folder").toString(), QStringLiteral("Foo"));
+        QCOMPARE(foo.value("title").toString(), QStringLiteral("Foo Addon"));
+        QCOMPARE(foo.value("variables").toArray(),
+                 QJsonArray({QStringLiteral("FooVars")}));
+        QCOMPARE(foo.value("files").toArray(),
+                 QJsonArray({QStringLiteral("Foo.lua")}));
+
+        QVERIFY(!bar.isEmpty());
+        QCOMPARE(bar.value("folder").toString(), QStringLiteral("Bar"));
+        QCOMPARE(bar.value("title").toString(), QStringLiteral("Bar Addon"));
+        QCOMPARE(bar.value("variables").toArray(),
+                 QJsonArray({QStringLiteral("BarVars")}));
+        QCOMPARE(bar.value("files").toArray(),
+                 QJsonArray({QStringLiteral("BarVars.lua")}));
+
+        QCOMPARE(record.value("unmappedFiles").toArray(),
+                 QJsonArray({QStringLiteral("Unknown.lua")}));
+        QCOMPARE(record.value("unmappedFiles").toArray().size(), 1);
+
+        int copiedFiles = 0;
+        qint64 copiedBytes = 0;
+        std::function<void(const QString &)> walk = [&](const QString &dir) {
+            for (const QFileInfo &entry : QDir(dir).entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot)) {
+                if (entry.isDir()) {
+                    walk(entry.absoluteFilePath());
+                } else if (entry.isFile()) {
+                    ++copiedFiles;
+                    copiedBytes += entry.size();
+                }
+            }
+        };
+        walk(info.dir + "/SavedVariables");
+        QCOMPARE(copiedFiles, 3);
+        QCOMPARE(record.value("fileCount").toInt(), copiedFiles);
+        QCOMPARE(info.fileCount, copiedFiles);
+        QCOMPARE(record.value("byteCount").toVariant().toLongLong(), copiedBytes);
+        QCOMPARE(info.byteCount, copiedBytes);
+    }
+
+    void savedVarsBackupFolderMatchIsCaseInsensitive() {
+        QTemporaryDir home, target;
+        const QString server = home.filePath("ESO/live");
+        const QString addon = server + "/AddOns";
+        const QString vars = backup::savedVarsDir(server);
+        QVERIFY(QDir().mkpath(vars));
+        QVERIFY(write(vars + "/MyChat.lua", "chat log"));
+        QVERIFY(writeAddonManifest(addon, "mychat", "My Chat", "1.0",
+                                   "## SavedVariables: MyChatVars\n"));
+
+        const backup::SavedVarsInfo info = backup::backupSavedVars(target.path(), server, addon,
+                                                                   "manual", 1700000011000LL);
+        QVERIFY2(info.ok, qPrintable(info.error));
+        QCOMPARE(info.addonFolders, QStringList({QStringLiteral("mychat")}));
+        QCOMPARE(info.unmappedFiles, QStringList());
+
+        const QJsonObject record = readCatalog(info.dir + "/manifest.json");
+        const QJsonArray addons = record.value("addons").toArray();
+        QCOMPARE(addons.size(), 1);
+        const QJsonObject entry = addons.first().toObject();
+        QCOMPARE(entry.value("folder").toString(), QStringLiteral("mychat"));
+        QCOMPARE(entry.value("title").toString(), QStringLiteral("My Chat"));
+        QCOMPARE(entry.value("variables").toArray(),
+                 QJsonArray({QStringLiteral("MyChatVars")}));
+        QCOMPARE(entry.value("files").toArray(),
+                 QJsonArray({QStringLiteral("MyChat.lua")}));
+        QVERIFY(record.value("unmappedFiles").toArray().isEmpty());
+    }
+
+    void viewsHaveAttachedVerticalScrollBars() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns");
+        const QString cache = dir.filePath("cache");
+        QVERIFY(QDir().mkpath(addon));
+        writeFixture(cache);
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(dir.filePath("backups"));
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        BackupManager backupMgr(&index);
+        backupMgr.setBackupDir(dir.filePath("backups"));
+        KeyBindings keyBindings(dir.filePath("config"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        const QStringList scrollBarNames{
+            "browseListScrollBar",      "installedLastRunScrollBar", "installedListScrollBar",
+            "backupsListScrollBar",     "restoreAreaScrollBar",      "detailsScrollBar",
+            "ttcPriceResultsScrollBar", "ttcTraderResultsScrollBar",
+        };
+        for (const QString &name : scrollBarNames) {
+            auto *bar = window->findChild<QQuickItem *>(name);
+            QVERIFY2(bar, qPrintable("missing scroll bar: " + name));
+            QVERIFY2(bar->property("orientation").toInt() == Qt::Vertical,
+                     qPrintable("not vertical: " + name));
+        }
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void detailCloseButtonIsPinnedAtPaneTopAndCloses() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        QVERIFY(QDir().mkpath(addon));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(dir.filePath("cache"), "http://127.0.0.1:1");
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(dir.filePath("backups"));
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        BackupManager backupMgr(&index);
+        KeyBindings keyBindings(dir.filePath("config"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        // Long content makes the pane scrollable, so the old close button at
+        // the bottom of the scrollable flow would have been off-screen.
+        QString longDescription;
+        for (int i = 0; i < 80; ++i)
+            longDescription += QStringLiteral("Line %1: a long add-on description for scrolling.\n").arg(i);
+        QVariantMap row;
+        row.insert("key", "local");
+        row.insert("title", "Long Addon");
+        row.insert("author", "tester");
+        row.insert("installedVersion", "1.0");
+        row.insert("description", longDescription);
+        details.openInstalled(row, longDescription);
+
+        auto *pane = item(window->contentItem(), "browseDetailsPane");
+        QVERIFY(pane);
+        QTRY_VERIFY(pane->property("visible").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(pane->width() > 0 && pane->height() > 0, 2000);
+        auto *flick = item(pane, "detailsFlickable");
+        QVERIFY(flick);
+        QTRY_VERIFY_WITH_TIMEOUT(flick->height() > 0
+                                     && flick->property("contentHeight").toReal() > flick->height(),
+                                 2000);
+
+        auto *close = item(pane, "detailCloseButton");
+        QVERIFY(close);
+        QVERIFY(close->isVisible());
+        const QPointF paneTopLeft = pane->mapToScene(QPointF(0, 0));
+        const QPointF flickTopLeft = flick->mapToScene(QPointF(0, 0));
+        const QPointF closeTopLeft = close->mapToScene(QPointF(0, 0));
+        const QPointF closeBottomRight = close->mapToScene(QPointF(close->width(), close->height()));
+        QVERIFY2(closeTopLeft.y() >= paneTopLeft.y() - 1,
+                 qPrintable(QString("close button above pane: %1 < %2")
+                                .arg(closeTopLeft.y()).arg(paneTopLeft.y())));
+        QVERIFY2(closeBottomRight.y() <= paneTopLeft.y() + pane->height() + 1,
+                 qPrintable(QString("close button below pane: %1 > %2")
+                                .arg(closeBottomRight.y()).arg(paneTopLeft.y() + pane->height())));
+        QVERIFY2(closeTopLeft.x() >= paneTopLeft.x() + pane->width() / 2,
+                 qPrintable(QString("close button not at right: %1 < %2")
+                                .arg(closeTopLeft.x()).arg(paneTopLeft.x() + pane->width() / 2)));
+        QVERIFY2(closeBottomRight.y() <= flickTopLeft.y() + 1,
+                 qPrintable(QString("close button scrolls with content: %1 > %2")
+                                .arg(closeBottomRight.y()).arg(flickTopLeft.y())));
+        QCOMPARE(flick->property("contentY").toReal(), 0.0);
+
+        QVERIFY(QMetaObject::invokeMethod(close, "clicked"));
+        QVERIFY(!details.isOpen());
+        QTRY_VERIFY(!pane->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
     }
 
 };

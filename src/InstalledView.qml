@@ -330,6 +330,10 @@ Item {
                 contentWidth: width
                 contentHeight: lastRunColumn.implicitHeight
                 clip: true
+                ScrollBar.vertical: ScrollBar {
+                    objectName: "installedLastRunScrollBar"
+                    policy: ScrollBar.AsNeeded
+                }
 
                 ColumnLayout {
                     id: lastRunColumn
@@ -399,6 +403,10 @@ Item {
                 model: installed.rows
                 spacing: 8
                 currentIndex: -1
+                ScrollBar.vertical: ScrollBar {
+                    objectName: "installedListScrollBar"
+                    policy: ScrollBar.AsNeeded
+                }
                 Keys.onReturnPressed: installed.openDetails(installed.currentKey())
                 Keys.onUpPressed: {
                     list.decrementCurrentIndex()

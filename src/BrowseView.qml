@@ -261,6 +261,10 @@ Item {
                 model: browse.results
                 spacing: 8
                 currentIndex: -1
+                ScrollBar.vertical: ScrollBar {
+                    objectName: "browseListScrollBar"
+                    policy: ScrollBar.AsNeeded
+                }
                 Keys.onReturnPressed: browse.openDetails(browse.currentUid())
                 Keys.onUpPressed: {
                     list.decrementCurrentIndex()
