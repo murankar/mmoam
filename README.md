@@ -32,6 +32,9 @@ a Tamriel Trade Centre price-table helper is deferred; see [Roadmap](#roadmap).
 - Follows Omarchy's light or dark palette, language and window rounding live;
   Danish is shipped, and Arabic/Hebrew/Persian/Urdu content mirrors.
 - Keyboard-first: every action has a key, `?` shows the overlay, `Q` quits.
+  Every binding can be changed in Settings and is listed in the Help view.
+- Extraction-safe removal: add-ons needed by others cannot be removed, and
+  libraries left unused by a removal are offered up with a backed-up cleanup.
 
 ## The views
 
@@ -60,13 +63,47 @@ type badge, a locale-formatted date and Restore/Delete actions. `B` takes a new
 SavedVariables snapshot, `R` refreshes the list. Restore explains what will be
 replaced and which missing add-ons can be reinstalled before doing anything.
 
+### Help
+
+The Help view has three read-only sections. **Keyboard shortcuts** is a table
+of every action and its current binding, grouped by scope (Global, Browse,
+Installed, Backups); it reads the same registry as Settings, so a rebind shows
+up immediately. **How removal works** states the rules below. **Paths** shows
+the detected AddOns folder, any other detected server, the typical Steam path,
+the SavedVariables folder and the chosen backup folder — each selectable, with
+a Copy button.
+
 ### Settings, About, shortcuts
 
-Settings detects ESO folders under Steam/Wine locations, edits the AddOns,
-backup and server (`live`/`liveeu`) folders, and saves atomically. The About
+Settings detects ESO folders under Steam/Wine locations (shown as **Live NA**
+for `live` and **Live EU** for `liveeu`), edits the AddOns, backup and server
+folders, and saves atomically. Its **Key bindings** section lists every action;
+**Rebind** captures a new combination (Escape cancels), conflicts are refused
+with an explanation, and **Reset**/**Reset all** restore defaults. Changes are
+saved to `settings.json` at once and take effect without a restart. The About
 view shows the attribution, version and a site link; `A` opens the About
 dialog. `?` opens the shortcut overlay. `--version` prints `mmoam 0.1.0` and
 `--help` prints usage; neither needs a display.
+
+## Focus and navigation
+
+The sidebar owns the keyboard when the app opens: Up/Down move the highlighted
+item and Enter opens it while focus stays on the sidebar. **Ctrl+Right** (the
+rebindable *Focus content* action) moves focus into the right pane's search
+field or list; **Escape** brings it back to the sidebar. Number shortcuts
+still work silently but are no longer printed on the sidebar.
+
+## Removal rules
+
+Removing an add-on is always explicit. If another installed add-on lists it in
+`DependsOn` (folder name or Title, case-insensitive), removal is **hard
+blocked** and the dialog names the dependents — there is no override and
+nothing is changed. Otherwise the usual confirmation backs each add-on folder
+up before deleting it from AddOns. After the removal, libraries that were
+needed only through the removed add-on are collected transitively; if any are
+left with no remaining dependent, a dialog offers **Remove them too** (each is
+backed up and removed through the same safe path) or **Keep them**. Every
+outcome, including a kept library, is explained in the status line.
 
 ## Install on Arch / Omarchy
 
@@ -135,30 +172,33 @@ and refuses paths outside the backup folder.
 
 ## Shortcuts
 
-Single-key shortcuts are disabled while a text field or dialog has focus.
-`Escape` dismisses the first-run gate, About, the shortcut overlay and
-confirmation dialogs; in the dependency dialog it cancels the install and
-removes staging.
+Every key below is a default. Open Settings → Key bindings to change any of
+them; the Help view shows the current bindings. Single-key shortcuts are off
+while a text field or dialog has focus. Escape also returns focus from the
+content pane to the sidebar.
 
-| Key | Action |
-| --- | --- |
-| `?` | Show or hide the shortcut overlay |
-| `Q` | Quit |
-| `Ctrl+,` | Open Settings |
-| `1` / `2` / `3` / `4` / `5` | Browse / Installed / Backups / Settings / About |
-| `Space` (Browse) | Toggle selection of the current add-on |
-| `Return` (Browse) | Install the selected add-ons |
-| `Ctrl+R` (Browse) | Refresh the catalog |
-| `Space` (Installed) | Toggle the updates-only filter |
-| `Return` (Installed) | Update all add-ons with an update |
-| `U` (Installed) | Update the selected add-on |
-| `Delete` (Installed) | Ask before backing up and removing the selected add-on |
-| `Ctrl+R` (Installed) | Rescan installed add-ons |
-| `B` (Backups) | Back up SavedVariables now |
-| `R` (Backups) | Refresh the backup list |
-| `A` | About this app |
-| `Return` (dependency dialog) | Install with dependencies |
-| `Escape` (dependency dialog) | Cancel; nothing is installed |
+| Key | Action | Scope |
+| --- | --- | --- |
+| `?` | Shortcuts overlay | Global |
+| `Q` | Quit | Global |
+| `Ctrl+,` | Open Settings | Global |
+| `A` | About this app | Global |
+| `Up` / `Down` / `Enter` | Move sidebar selection / open view | Global |
+| `Ctrl+Right` | Focus content (changeable) | Global |
+| `Escape` | Back to sidebar (also cancels dialogs) | Global |
+| `1`–`6` | Browse / Installed / Backups / Settings / About / Help (silent) | Global |
+| `Space` (Browse) | Toggle selection | Browse |
+| `Return` (Browse) | Install selected add-ons | Browse |
+| `Ctrl+R` (Browse) | Refresh the catalog | Browse |
+| `Space` (Installed) | Toggle the updates filter | Installed |
+| `Return` (Installed) | Update all | Installed |
+| `U` (Installed) | Update the selected add-on | Installed |
+| `Delete` (Installed) | Ask before removing the selected add-on | Installed |
+| `Ctrl+R` (Installed) | Rescan installed add-ons | Installed |
+| `B` (Backups) | Back up SavedVariables now | Backups |
+| `R` (Backups) | Refresh the backup list | Backups |
+| `Return` (dependency dialog) | Install with dependencies | Dialog |
+| `Escape` (dependency dialog) | Cancel; nothing is installed | Dialog |
 
 ## Backups and restore
 
@@ -180,10 +220,12 @@ backed up before the saved folders are copied back.
 
 ## Roadmap
 
-- **Done (M2–M6):** window shell, settings and first-launch gate, catalog
+- **Done (M2–M8):** window shell, settings and first-launch gate, catalog
   browse and install, Installed view with update detection, dependency
-  resolver, SavedVariables and add-on backups with restore, packaging and
-  docs.
+  resolver, SavedVariables and add-on backups with restore, Help view,
+  customizable keybindings, dependency-aware removal, packaging and docs.
+- **`pts` server:** only `live` and `liveeu` are managed; a `pts` folder is
+  left untouched.
 - **World of Warcraft** as a second game profile alongside ESO.
 - **TTC price-table helper** — showing Tamriel Trade Centre prices in the add-on
   details — is deferred until the game profiles are in place.

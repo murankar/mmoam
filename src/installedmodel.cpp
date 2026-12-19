@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 
 namespace {
 
@@ -32,6 +33,40 @@ struct Group {
     bool anyValid = false;
     bool isLibrary = false;
 };
+
+// A DependsOn entry names either a folder or a manifest Title; both are
+// compared case-insensitively, with ESO's ">=1.0" constraints stripped.
+bool dependsOn(const QVariantMap &dependent, const QVariantMap &target) {
+    QStringList names;
+    for (const QVariant &folder : target.value(QStringLiteral("folders")).toList())
+        names << folder.toString().toCaseFolded();
+    const QString title = target.value(QStringLiteral("title")).toString().toCaseFolded();
+    if (!title.isEmpty())
+        names << title;
+    for (const QVariant &entry : dependent.value(QStringLiteral("dependencies")).toList()) {
+        const QString name = manifest::dependencyName(entry.toString()).toCaseFolded();
+        if (name.isEmpty())
+            continue;
+        if (names.contains(name))
+            return true;
+    }
+    return false;
+}
+
+QVariantMap rowForIdentity(const QVariantList &rows, const QString &name, const QString &exceptKey) {
+    const QString wanted = manifest::dependencyName(name).toCaseFolded();
+    for (const QVariant &entry : rows) {
+        const QVariantMap row = entry.toMap();
+        if (row.value(QStringLiteral("key")).toString() == exceptKey)
+            continue;
+        if (row.value(QStringLiteral("title")).toString().toCaseFolded() == wanted)
+            return row;
+        for (const QVariant &folder : row.value(QStringLiteral("folders")).toList())
+            if (folder.toString().toCaseFolded() == wanted)
+                return row;
+    }
+    return QVariantMap();
+}
 
 } // namespace
 
@@ -232,6 +267,90 @@ QVariantList InstalledModel::search(const QString &query, bool updatesOnly) cons
     return out;
 }
 
+QVariantMap InstalledModel::removalCheck(const QString &key) const {
+    QVariantMap result;
+    result.insert(QStringLiteral("blocked"), false);
+    result.insert(QStringLiteral("dependents"), QStringList());
+    result.insert(QStringLiteral("orphans"), QVariantList());
+    const int at = rowFor(key);
+    if (at < 0)
+        return result;
+    const QVariantMap target = m_rows.at(at).toMap();
+    result.insert(QStringLiteral("title"), target.value(QStringLiteral("title")));
+
+    // Any other installed add-on that needs this one blocks removal outright.
+    QStringList dependents;
+    for (const QVariant &entry : m_rows) {
+        const QVariantMap row = entry.toMap();
+        if (row.value(QStringLiteral("key")).toString() == key)
+            continue;
+        if (dependsOn(row, target)) {
+            const QString name = row.value(QStringLiteral("title")).toString().isEmpty()
+                                 ? row.value(QStringLiteral("folder")).toString()
+                                 : row.value(QStringLiteral("title")).toString();
+            if (!dependents.contains(name))
+                dependents << name;
+        }
+    }
+    dependents.sort(Qt::CaseInsensitive);
+    result.insert(QStringLiteral("dependents"), dependents);
+    result.insert(QStringLiteral("blocked"), !dependents.isEmpty());
+
+    // Walk the target's installed dependency closure, keeping only libraries.
+    QStringList queue = target.value(QStringLiteral("dependencies")).toStringList();
+    QSet<QString> candidateKeys;
+    QList<QVariantMap> candidates;
+    while (!queue.isEmpty()) {
+        const QString name = queue.takeFirst();
+        const QVariantMap row = rowForIdentity(m_rows, name, key);
+        if (row.isEmpty())
+            continue;
+        const QString rowKey = row.value(QStringLiteral("key")).toString();
+        if (row.value(QStringLiteral("isLibrary")).toBool() && !candidateKeys.contains(rowKey)) {
+            candidateKeys.insert(rowKey);
+            candidates << row;
+            queue << row.value(QStringLiteral("dependencies")).toStringList();
+        }
+    }
+
+    // Iterating to a closure: once a library is orphaned, its own library
+    // dependencies may become orphans too. A library stays when any add-on
+    // outside the removal set still needs it.
+    QSet<QString> removing;
+    removing.insert(key);
+    QVariantList orphans;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const QVariantMap &candidate : candidates) {
+            const QString candidateKey = candidate.value(QStringLiteral("key")).toString();
+            if (removing.contains(candidateKey))
+                continue;
+            bool needed = false;
+            for (const QVariant &entry : m_rows) {
+                const QVariantMap row = entry.toMap();
+                if (removing.contains(row.value(QStringLiteral("key")).toString()))
+                    continue;
+                if (dependsOn(row, candidate)) {
+                    needed = true;
+                    break;
+                }
+            }
+            if (!needed) {
+                removing.insert(candidateKey);
+                QVariantMap orphan;
+                orphan.insert(QStringLiteral("key"), candidateKey);
+                orphan.insert(QStringLiteral("title"), candidate.value(QStringLiteral("title")));
+                orphan.insert(QStringLiteral("folders"), candidate.value(QStringLiteral("folders")));
+                orphans << orphan;
+                changed = true;
+            }
+        }
+    }
+    result.insert(QStringLiteral("orphans"), orphans);
+    return result;
+}
+
 bool InstalledModel::remove(const QString &key) {
     const int at = rowFor(key);
     if (at < 0) {
@@ -261,6 +380,27 @@ bool InstalledModel::remove(const QString &key) {
     refresh();
     setStatusMessage(tr("Removed %1. Its folders were backed up.").arg(title));
     return true;
+}
+
+bool InstalledModel::removeMany(const QStringList &keys) {
+    QStringList removed, failed;
+    for (const QString &key : keys) {
+        const int at = rowFor(key);
+        const QString title = at >= 0 ? m_rows.at(at).toMap().value(QStringLiteral("title")).toString() : key;
+        if (remove(key))
+            removed << title;
+        else
+            failed << title;
+    }
+    if (!failed.isEmpty())
+        setStatusMessage(tr("Could not remove: %1.").arg(failed.join(QStringLiteral(", "))));
+    else
+        setStatusMessage(tr("Removed unneeded libraries: %1. Their folders were backed up.").arg(removed.join(QStringLiteral(", "))));
+    return failed.isEmpty();
+}
+
+void InstalledModel::keepLibraries(const QStringList &titles) {
+    setStatusMessage(tr("Kept these libraries: %1. They remain installed.").arg(titles.join(QStringLiteral(", "))));
 }
 
 void InstalledModel::update(const QString &key) {

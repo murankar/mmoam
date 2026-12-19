@@ -4,6 +4,7 @@
         <file alias="BrowseView.qml">BrowseView.qml</file>
         <file alias="InstalledView.qml">InstalledView.qml</file>
         <file alias="BackupsView.qml">BackupsView.qml</file>
+        <file alias="HelpView.qml">HelpView.qml</file>
         <file alias="mmoam.svg">../share/mmoam.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

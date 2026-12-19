@@ -36,6 +36,11 @@ public:
     // Both are user actions only. remove() backs up before it deletes and
     // reports failure without touching the folders.
     Q_INVOKABLE bool remove(const QString &key);
+    Q_INVOKABLE bool removeMany(const QStringList &keys);
+    Q_INVOKABLE void keepLibraries(const QStringList &titles);
+    // Read-only reverse-dependency check used before any removal dialog:
+    // dependents hard-blocks, orphans are libraries that nothing else needs.
+    Q_INVOKABLE QVariantMap removalCheck(const QString &key) const;
     Q_INVOKABLE void update(const QString &key);
     Q_INVOKABLE void updateAll();
     // Installs the catalog entries behind an add-on's missing dependencies.

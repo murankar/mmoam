@@ -12,12 +12,17 @@ Item {
     property var selected: []
     property int installedFilter: 0
     property bool searchActive: searchField.activeFocus
-    readonly property int selectedCount: selected.length
+    // The count and the install list both exclude already-installed rows, so
+    // a stale selection can never become a double install.
+    readonly property var selectable: selected.filter(function (uid) { return !browse.isInstalledRow(uid) })
+    readonly property int selectedCount: selectable.length
     readonly property var results: addonIndex.search(searchField.text, categoryCombo.currentValue || "", installedFilter)
 
     signal openSettingsRequested()
 
     function toggle(uid) {
+        if (browse.isInstalledRow(uid))
+            return
         const next = selected.indexOf(uid) === -1 ? selected.concat([uid]) : selected.filter(function (u) { return u !== uid })
         selected = next
     }
@@ -56,8 +61,8 @@ Item {
     }
 
     function installSelected() {
-        if (backend.setupComplete && selected.length > 0 && !installer.running)
-            installer.install(selected)
+        if (backend.setupComplete && selectable.length > 0 && !installer.running)
+            installer.install(selectable)
     }
 
     function refresh() {
@@ -68,11 +73,20 @@ Item {
         searchField.forceActiveFocus()
     }
 
+    function focusContent() { searchField.forceActiveFocus() }
+
+    // An installed row is never selectable or installable again.
+    function isInstalledRow(uid) {
+        for (let i = 0; i < results.length; ++i)
+            if (results[i].uid === uid)
+                return results[i].installed === true
+        return installer.isInstalledUid(uid)
+    }
+
     function releaseFocus() {
         searchField.focus = false
     }
 
-    Component.onCompleted: focusSearch()
 
     ColumnLayout {
         anchors.fill: parent
@@ -91,6 +105,8 @@ Item {
             Item { Layout.fillWidth: true }
             Label {
                 objectName: "lastUpdatedLabel"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 text: qsTr("Last refreshed: %1").arg(addonIndex.lastUpdated !== "" ? addonIndex.lastUpdated : qsTr("never"))
                 color: theme.colors.muted || theme.foreground
                 elide: Text.ElideRight
@@ -98,6 +114,7 @@ Item {
             Button {
                 id: refreshButton
                 objectName: "refreshButton"
+                Layout.preferredWidth: 84
                 text: qsTr("Refresh")
                 enabled: !addonIndex.refreshing
                 focusPolicy: Qt.NoFocus
@@ -158,7 +175,7 @@ Item {
             ComboBox {
                 id: categoryCombo
                 objectName: "categoryCombo"
-                Layout.preferredWidth: 200
+                Layout.preferredWidth: Math.min(200, Math.max(120, parent.width * 0.25))
                 model: [{ id: "", title: qsTr("All categories") }].concat(addonIndex.categories)
                 textRole: "title"
                 valueRole: "id"
@@ -167,7 +184,7 @@ Item {
             ComboBox {
                 id: filterCombo
                 objectName: "filterCombo"
-                Layout.preferredWidth: 160
+                Layout.preferredWidth: Math.min(160, Math.max(110, parent.width * 0.22))
                 model: [qsTr("All add-ons"), qsTr("Installed only"), qsTr("Not installed")]
                 currentIndex: browse.installedFilter
                 onActivated: browse.installedFilter = index
@@ -200,6 +217,15 @@ Item {
             color: theme.colors.red || theme.foreground
         }
 
+        Label {
+            objectName: "installerError"
+            Layout.fillWidth: true
+            visible: installer.error !== ""
+            text: installer.error
+            wrapMode: Text.Wrap
+            color: theme.colors.red || theme.foreground
+        }
+
         ListView {
             id: list
             objectName: "addonList"
@@ -207,7 +233,7 @@ Item {
             Layout.fillHeight: true
             clip: true
             model: browse.results
-            spacing: 2
+            spacing: 8
             currentIndex: -1
             delegate: Item {
                 required property var modelData
@@ -224,6 +250,18 @@ Item {
                     }
                 }
 
+                // A separator makes two stacked rows readable at a glance.
+                Rectangle {
+                    objectName: "rowDivider"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: theme.colors.selection || theme.background
+                    opacity: 0.7
+                    visible: index < browse.results.length - 1
+                }
+
                 Rectangle {
                     anchors.fill: parent
                     color: ListView.isCurrentItem ? theme.colors.selection || theme.background : "transparent"
@@ -236,6 +274,8 @@ Item {
                     anchors.left: parent.left
                     anchors.leftMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
+                    visible: !modelData.installed
+                    enabled: !modelData.installed
                     checked: browse.selected.indexOf(modelData.uid) !== -1
                     onClicked: {
                         list.currentIndex = index
@@ -246,7 +286,7 @@ Item {
 
                 ColumnLayout {
                     anchors.left: check.right
-                    anchors.leftMargin: 8
+                    anchors.leftMargin: check.visible ? 8 : 0
                     anchors.right: badge.left
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter

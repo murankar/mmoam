@@ -2,8 +2,10 @@
 
 #include "filepicker.h"
 
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
+#include <QGuiApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -34,6 +36,11 @@ QStringList libraryFolders(const QStringList &steamapps) {
         }
     }
     return folders;
+}
+
+QByteArray contentOf(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
 // An explicit config dir lets the look harness show a configured window
@@ -131,9 +138,14 @@ QVariantList Backend::detectEsoDirs() {
     libraries.removeDuplicates();
 
     QStringList esoBases;
-    const QString suffix = "/compatdata/306130/pfx/drive_c/users/steamuser/My Documents/Elder Scrolls Online";
-    for (const QString &library : libraries)
-        esoBases << library + suffix;
+    // Proton uses "My Documents" on some prefixes and "Documents" on others;
+    // look for both so either layout is found. The user-facing typical path in
+    // Help shows the "Documents" form.
+    for (const char *leaf : {"My Documents/Elder Scrolls Online", "Documents/Elder Scrolls Online"}) {
+        const QString suffix = "/compatdata/306130/pfx/drive_c/users/steamuser/" + QString::fromLatin1(leaf);
+        for (const QString &library : libraries)
+            esoBases << library + suffix;
+    }
     // A plain Wine install keeps its documents directly in the home folder.
     esoBases << m_homeDir + "/Documents/Elder Scrolls Online";
 
@@ -147,7 +159,7 @@ QVariantList Backend::detectEsoDirs() {
                 continue;
             seen.insert(addonDir);
             QVariantMap candidate;
-            candidate.insert("label", server == "live" ? tr("ESO live (North America)") : tr("ESO liveeu (Europe)"));
+            candidate.insert("label", serverLabel(server));
             candidate.insert("addonDir", QDir::toNativeSeparators(addonDir));
             candidate.insert("serverDir", server);
             found << candidate;
@@ -196,7 +208,9 @@ bool Backend::saveSettings(const QString &addonDir, const QString &backupDir, co
     }
     QDir().mkpath(m_configDir);
 
-    QJsonObject settings;
+    // Read the current file first: the key-binding registry saves its own
+    // overrides into the same settings.json, and those must survive a Save.
+    QJsonObject settings = QJsonDocument::fromJson(contentOf(settingsPath())).object();
     settings.insert("addonDir", QDir::cleanPath(addonDir));
     settings.insert("backupDir", QDir::cleanPath(backupDir));
     settings.insert("serverDir", serverDirLabel);
@@ -237,4 +251,20 @@ void Backend::browseBackupDir() {
 
 void Backend::openWebsite() {
     QDesktopServices::openUrl(QUrl("https://uritechlab.com"));
+}
+
+QString Backend::savedVariablesDir() const {
+    if (m_addonDir.isEmpty())
+        return QString();
+    // ESO keeps SavedVariables beside AddOns, directly inside the server dir.
+    return QDir::cleanPath(m_addonDir + "/..") + "/SavedVariables";
+}
+
+QString Backend::serverLabel(const QString &dir) const {
+    return dir == QLatin1String("liveeu") ? tr("Live EU") : tr("Live NA");
+}
+
+void Backend::copyToClipboard(const QString &text) {
+    if (auto *clipboard = QGuiApplication::clipboard())
+        clipboard->setText(text);
 }

@@ -26,6 +26,7 @@ Item {
     signal openSettingsRequested()
 
     function refresh() { backupManager.refresh() }
+    function focusContent() { list.forceActiveFocus() }
     function backUpNow() { backupManager.backUpNow() }
     function prepareRestore(path) { backupManager.prepareRestore(path) }
     function confirmRestore() { backupManager.confirmRestore() }

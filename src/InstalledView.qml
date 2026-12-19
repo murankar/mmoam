@@ -12,7 +12,7 @@ Item {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     property alias searchActive: searchField.activeFocus
     property bool updatesOnly: false
-    readonly property bool dialogOpen: confirmRemove.opened
+    readonly property bool dialogOpen: confirmRemove.opened || blockRemove.opened || orphanCleanup.opened
     // Reading addons makes the binding follow the model's change signal.
     readonly property var rows: {
         const snapshot = installedModel.addons
@@ -51,18 +51,77 @@ Item {
 
     function showConfirmDialog() { confirmRemoval(currentKey()) }
 
+    property var pendingCheck: ({})
+    property string pendingKey: ""
+    property string removalRequest: ""
+    property bool orphanPreviewRequest: false
+
+    onOrphanPreviewRequestChanged: {
+        if (orphanPreviewRequest) {
+            showOrphanPreview()
+            orphanPreviewRequest = false
+        }
+    }
+
+    onRemovalRequestChanged: {
+        if (removalRequest !== "") {
+            confirmRemoval(removalRequest)
+            removalRequest = ""
+        }
+    }
+
     function confirmRemoval(key) {
         if (key === undefined)
             key = currentKey()
         if (key === "" || installer.running)
             return
-        confirmRemove.removeKey = key
-        confirmRemove.removeTitle = installed.titleFor(key)
+        const check = installedModel.removalCheck(key)
+        installed.pendingKey = key
+        installed.pendingCheck = check
         list.currentIndex = -1
         for (let i = 0; i < rows.length; ++i)
             if (rows[i].key === key)
                 list.currentIndex = i
+        // A hard block has no override: nothing is backed up or deleted.
+        if (check.blocked) {
+            blockRemove.dependents = (check.dependents || []).join(", ")
+            blockRemove.removeTitle = installed.titleFor(key)
+            blockRemove.open()
+            return
+        }
+        confirmRemove.removeKey = key
+        confirmRemove.removeTitle = installed.titleFor(key)
         confirmRemove.open()
+    }
+
+    function finishRemoval() {
+        const key = confirmRemove.removeKey
+        if (key !== "" && installedModel.remove(key)) {
+            const orphans = installed.pendingCheck.orphans || []
+            if (orphans.length > 0) {
+                orphanCleanup.orphans = orphans
+                orphanCleanup.open()
+            }
+        }
+    }
+
+    function orphanTitles() {
+        return (orphanCleanup.orphans || []).map(function (row) { return row.title })
+    }
+
+    // Preview hooks for the offscreen look harness; they only open dialogs
+    // with sample text and never touch the user's add-ons.
+    function showBlockPreview() {
+        blockRemove.removeTitle = "SkyUI"
+        blockRemove.dependents = "Consumer, Dressing Room"
+        blockRemove.open()
+    }
+    function showOrphanPreview() {
+        orphanCleanup.orphans = [
+            { key: "LibA", title: "LibA", folders: ["LibA"] },
+            { key: "LibStub", title: "LibStub", folders: ["LibStub"] }
+        ]
+        orphanCleanup.open()
     }
 
     ColumnLayout {
@@ -203,7 +262,7 @@ Item {
             Layout.fillHeight: installed.rows.length > 0
             clip: true
             model: installed.rows
-            spacing: 2
+            spacing: 8
             currentIndex: -1
             delegate: Item {
                 id: row
@@ -216,6 +275,16 @@ Item {
                     anchors.fill: parent
                     preventStealing: true
                     onClicked: list.currentIndex = row.index
+                }
+                Rectangle {
+                    objectName: "rowDivider"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: theme.colors.selection || theme.background
+                    opacity: 0.7
+                    visible: row.index < installed.rows.length - 1
                 }
                 Rectangle {
                     anchors.fill: parent
@@ -379,7 +448,7 @@ Item {
         property string removeKey: ""
         property string removeTitle: ""
 
-        onAccepted: if (removeKey !== "") installedModel.remove(removeKey)
+        onAccepted: installed.finishRemoval()
 
         Label {
             objectName: "confirmRemoveMessage"
@@ -416,6 +485,113 @@ Item {
                 contentItem: Label {
                     text: confirmButton.text
                     font: confirmButton.font
+                    color: theme.accentForeground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+        }
+    }
+
+    // A hard block: the add-on is needed by something else, so no override is
+    // offered and nothing changes when the dialog is dismissed.
+    Dialog {
+        id: blockRemove
+        objectName: "blockRemoveDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("Cannot remove this add-on")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
+        Material.roundedScale: theme.radius
+        implicitWidth: 460
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        property string dependents: ""
+        property string removeTitle: ""
+
+        Label {
+            objectName: "blockRemoveMessage"
+            width: 400
+            wrapMode: Text.Wrap
+            LayoutMirroring.enabled: installed.rightToLeft
+            text: qsTr("%1 is required by %2. Remove the dependent add-ons first; nothing was changed.").arg(blockRemove.removeTitle).arg(blockRemove.dependents)
+        }
+        footer: RowLayout {
+            spacing: 8
+            LayoutMirroring.enabled: installed.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Item { Layout.fillWidth: true }
+            Button {
+                text: qsTr("Close")
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: blockRemove.close()
+            }
+        }
+    }
+
+    // After a removal, libraries that nothing else needs are offered up. The
+    // offer is explicit: keep leaves them installed, remove backs each up.
+    Dialog {
+        id: orphanCleanup
+        objectName: "orphanLibrariesDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("Unneeded libraries")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
+        Material.roundedScale: theme.radius
+        implicitWidth: 460
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        property var orphans: []
+
+        Label {
+            objectName: "orphanMessage"
+            width: 400
+            wrapMode: Text.Wrap
+            LayoutMirroring.enabled: installed.rightToLeft
+            text: qsTr("These libraries are no longer needed: %1.").arg(installed.orphanTitles().join(", "))
+        }
+        footer: RowLayout {
+            spacing: 8
+            LayoutMirroring.enabled: installed.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Item { Layout.fillWidth: true }
+            Button {
+                text: qsTr("Keep them")
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    installedModel.keepLibraries(installed.orphanTitles())
+                    orphanCleanup.close()
+                }
+            }
+            Button {
+                id: removeOrphansButton
+                objectName: "removeOrphansButton"
+                text: qsTr("Remove them too")
+                highlighted: true
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: {
+                    const keys = (orphanCleanup.orphans || []).map(function (row) { return row.key })
+                    installedModel.removeMany(keys)
+                    orphanCleanup.close()
+                }
+                background: Rectangle { color: theme.accent; radius: Math.min(4, theme.radius) }
+                contentItem: Label {
+                    text: removeOrphansButton.text
+                    font: removeOrphansButton.font
                     color: theme.accentForeground
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter

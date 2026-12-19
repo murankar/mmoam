@@ -16,6 +16,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool setupComplete READ setupComplete NOTIFY setupCompleteChanged)
     Q_PROPERTY(QVariantList candidates READ candidates NOTIFY candidatesChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+    Q_PROPERTY(QString savedVariablesDir READ savedVariablesDir NOTIFY addonDirChanged)
 
 public:
     // Tests pass a temp config dir and a temp home, never the user's own.
@@ -27,6 +28,7 @@ public:
     bool setupComplete() const { return m_setupComplete; }
     QVariantList candidates() const { return m_candidates; }
     QString statusMessage() const { return m_statusMessage; }
+    QString savedVariablesDir() const;
 
     void setAddonDir(const QString &dir);
     void setBackupDir(const QString &dir);
@@ -42,6 +44,10 @@ public:
     Q_INVOKABLE void browseAddonDir();
     Q_INVOKABLE void browseBackupDir();
     Q_INVOKABLE void openWebsite();
+    // User-facing server names: live is Live NA, liveeu is Live EU.
+    Q_INVOKABLE QString serverLabel(const QString &dir) const;
+    // The Help view copies read-only paths to the clipboard through the backend.
+    Q_INVOKABLE void copyToClipboard(const QString &text);
 
 signals:
     void addonDirChanged();

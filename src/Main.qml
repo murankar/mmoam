@@ -20,12 +20,26 @@ ApplicationWindow {
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property bool dependencyDialogOpen: dependencyDialog.opened
-    readonly property bool typing: addonField.activeFocus || backupField.activeFocus
-                                   || win.dependencyDialogOpen
+    readonly property var sectionModel: [
+        { name: qsTr("Browse"), index: 0 },
+        { name: qsTr("Installed"), index: 1 },
+        { name: qsTr("Backups"), index: 2 },
+        { name: qsTr("Help"), index: 3 },
+        { name: qsTr("Settings"), index: 4 },
+        { name: qsTr("About"), index: 5 }
+    ]
+    // Dialogs swallow keys themselves; search fields only quiet single-key
+    // shortcuts. Escape still works while a search field has the keyboard.
+    readonly property bool dialogOpen: dependencyDialog.opened || firstRun.opened || aboutDialog.opened
+                                       || help.opened || (win.section === 1 && installedPage.dialogOpen)
+                                       || (win.section === 2 && backupsPage.dialogOpen)
+    readonly property bool typing: addonField.activeFocus || backupField.activeFocus || win.dialogOpen
                                    || (win.section === 0 && browsePage.searchActive)
-                                   || (win.section === 1 && (installedPage.searchActive || installedPage.dialogOpen))
-                                   || (win.section === 2 && backupsPage.dialogOpen)
+                                   || (win.section === 1 && installedPage.searchActive)
+                                   || win.capturingKey
     property int section: 0
+    property int sidebarIndex: 0
+    property bool capturingKey: false
     property bool firstRunDismissed: false
 
     function save() {
@@ -33,15 +47,29 @@ ApplicationWindow {
                              serverCombo.currentIndex === 1 ? "liveeu" : "live")
     }
 
-    Component.onCompleted: if (!backend.setupComplete) firstRun.open()
-    onSectionChanged: {
-        if (win.section === 0) browsePage.focusSearch()
-        else if (win.section === 1) installedPage.focusSearch()
-        else if (win.section === 2) backupsPage.refresh()
-        else {
-            browsePage.releaseFocus()
-            installedPage.releaseFocus()
+    function focusSidebar() { sidebarFocus.forceActiveFocus() }
+    function openSection(index) {
+        win.section = index
+        if (index === 5) aboutDialog.open()
+    }
+    function focusContent() {
+        switch (win.section) {
+        case 0: browsePage.focusContent(); break
+        case 1: installedPage.focusContent(); break
+        case 2: backupsPage.focusContent(); break
+        case 3: helpPage.focusContent(); break
+        case 4: addonField.forceActiveFocus(); break
+        default: aboutFocus.forceActiveFocus(); break
         }
+    }
+
+    Component.onCompleted: {
+        if (!backend.setupComplete) firstRun.open()
+        win.focusSidebar()
+    }
+    onSectionChanged: {
+        win.sidebarIndex = win.section
+        if (win.section === 2) backupsPage.refresh()
     }
     Connections {
         target: backend
@@ -60,44 +88,47 @@ ApplicationWindow {
         }
     }
 
-    // Single-key shortcuts go quiet while a path field has the keyboard.
-    Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: win.section = 3 }
-    Shortcut { sequence: "1"; enabled: !win.typing; onActivated: win.section = 0 }
-    Shortcut { sequence: "2"; enabled: !win.typing; onActivated: win.section = 1 }
-    Shortcut { sequence: "3"; enabled: !win.typing; onActivated: win.section = 2 }
-    Shortcut { sequence: "4"; enabled: !win.typing; onActivated: win.section = 3 }
-    Shortcut { sequence: "5"; enabled: !win.typing; onActivated: win.section = 4 }
-    Shortcut { sequence: "B"; enabled: win.section === 2 && !win.typing && !backupManager.busy; onActivated: backupsPage.backUpNow() }
-    Shortcut { sequence: "A"; enabled: !win.typing; onActivated: aboutDialog.open() }
-    Shortcut { sequence: "Space"; enabled: win.section === 0 && !win.typing; onActivated: browsePage.toggleCurrent() }
-    Shortcut { sequence: "Space"; enabled: win.section === 1 && !win.typing; onActivated: installedPage.toggleUpdatesOnly() }
-    // Enter and Escape have one explicit meaning while the dependency dialog
-    // is up; the ordinary actions stay as they were when it is closed.
-    Shortcut {
-        sequence: "Return"
-        enabled: win.dependencyDialogOpen || (!win.typing && (win.section === 0 || win.section === 1))
-        onActivated: {
-            if (win.dependencyDialogOpen) installer.confirmWithDependencies()
-            else if (win.section === 0 && browsePage.selectedCount > 0) browsePage.installSelected()
-            else if (win.section === 1) installedPage.updateAll()
-        }
-    }
-    Shortcut { sequence: "Ctrl+R"; enabled: win.section === 0 || win.section === 1; onActivated: win.section === 1 ? installedPage.refresh() : browsePage.refresh() }
-    Shortcut { sequence: "U"; enabled: win.section === 1 && !win.typing && !installer.running; onActivated: installedPage.updateCurrent() }
-    Shortcut { sequence: "R"; enabled: win.section === 2 && !win.typing && !backupManager.busy; onActivated: backupsPage.refresh() }
-    Shortcut { sequence: "Delete"; enabled: win.section === 1 && !win.typing && !installer.running; onActivated: installedPage.confirmRemoval() }
-    Shortcut {
-        sequence: "Escape"
-        enabled: !win.typing || win.dependencyDialogOpen
+    // Every key is read from the registry, so rebinding takes effect at once.
+    Shortcut { sequence: keyBindings.sequences["quit"]; enabled: !win.typing; onActivated: Qt.quit() }
+    Shortcut { sequence: keyBindings.sequences["shortcuts"]; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
+    Shortcut { sequence: keyBindings.sequences["settings"]; enabled: !win.typing; onActivated: win.openSection(4) }
+    Shortcut { sequence: keyBindings.sequences["about"]; enabled: !win.typing; onActivated: aboutDialog.open() }
+    Shortcut { sequence: keyBindings.sequences["backToSidebar"]; enabled: (!win.dialogOpen || win.dependencyDialogOpen) && !win.capturingKey
         onActivated: {
             if (dependencyDialog.opened) installer.cancelConfirmation()
             else if (firstRun.opened) firstRun.close()
             else if (aboutDialog.opened) aboutDialog.close()
             else if (help.opened) help.close()
+            else win.focusSidebar()
         }
     }
+    Shortcut { sequence: keyBindings.sequences["focusContent"]; enabled: !win.typing && !win.dialogOpen; onActivated: win.focusContent() }
+    // Number shortcuts still work but are no longer shown on the sidebar or
+    // advertised in the shortcut table; arrows and Enter are the way in.
+    Shortcut { sequence: keyBindings.sequences["goBrowse"]; enabled: !win.typing; onActivated: win.openSection(0) }
+    Shortcut { sequence: keyBindings.sequences["goInstalled"]; enabled: !win.typing; onActivated: win.openSection(1) }
+    Shortcut { sequence: keyBindings.sequences["goBackups"]; enabled: !win.typing; onActivated: win.openSection(2) }
+    Shortcut { sequence: keyBindings.sequences["goSettings"]; enabled: !win.typing; onActivated: win.openSection(4) }
+    Shortcut { sequence: keyBindings.sequences["goAbout"]; enabled: !win.typing; onActivated: win.openSection(5) }
+    Shortcut { sequence: keyBindings.sequences["goHelp"]; enabled: !win.typing; onActivated: win.openSection(3) }
+
+    Shortcut { sequence: keyBindings.sequences["backUpNow"]; enabled: win.section === 2 && !win.typing && !backupManager.busy; onActivated: backupsPage.backUpNow() }
+    Shortcut { sequence: keyBindings.sequences["toggleSelection"]; enabled: win.section === 0 && !win.typing; onActivated: browsePage.toggleCurrent() }
+    Shortcut { sequence: keyBindings.sequences["toggleUpdates"]; enabled: win.section === 1 && !win.typing; onActivated: installedPage.toggleUpdatesOnly() }
+    Shortcut { sequence: keyBindings.sequences["installSelected"]; enabled: win.dependencyDialogOpen || (!win.typing && win.section === 0)
+        onActivated: {
+            if (win.dependencyDialogOpen) installer.confirmWithDependencies()
+            else if (browsePage.selectedCount > 0) browsePage.installSelected()
+        }
+    }
+    Shortcut { sequence: keyBindings.sequences["updateAll"]; enabled: !win.dependencyDialogOpen && win.section === 1 && !win.typing
+        onActivated: installedPage.updateAll()
+    }
+    Shortcut { sequence: keyBindings.sequences["refreshBrowse"]; enabled: !win.dependencyDialogOpen && win.section === 0; onActivated: browsePage.refresh() }
+    Shortcut { sequence: keyBindings.sequences["refreshInstalled"]; enabled: !win.dependencyDialogOpen && win.section === 1; onActivated: installedPage.refresh() }
+    Shortcut { sequence: keyBindings.sequences["updateSelected"]; enabled: win.section === 1 && !win.typing && !installer.running; onActivated: installedPage.updateCurrent() }
+    Shortcut { sequence: keyBindings.sequences["removeSelected"]; enabled: win.section === 1 && !win.typing && !installer.running; onActivated: installedPage.confirmRemoval() }
+    Shortcut { sequence: keyBindings.sequences["refreshBackups"]; enabled: win.section === 2 && !win.typing && !backupManager.busy; onActivated: backupsPage.refresh() }
 
     Item {
         anchors.fill: parent
@@ -112,6 +143,19 @@ ApplicationWindow {
                 Layout.preferredWidth: 220
                 Layout.fillHeight: true
                 color: theme.colors.selection || theme.background
+
+                // The sidebar owns the keyboard on launch; arrows move the
+                // selection and Enter opens it, keeping focus here.
+                Item {
+                    id: sidebarFocus
+                    objectName: "sidebarFocus"
+                    anchors.fill: parent
+                    focus: true
+                    Keys.onUpPressed: win.sidebarIndex = Math.max(0, win.sidebarIndex - 1)
+                    Keys.onDownPressed: win.sidebarIndex = Math.min(win.sectionModel.length - 1, win.sidebarIndex + 1)
+                    Keys.onReturnPressed: win.openSection(win.sidebarIndex)
+                    Keys.onEnterPressed: win.openSection(win.sidebarIndex)
+                }
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -129,28 +173,21 @@ ApplicationWindow {
                     }
 
                     Repeater {
-                        model: [
-                            { name: qsTr("Browse"), key: "1" },
-                            { name: qsTr("Installed"), key: "2" },
-                            { name: qsTr("Backups"), key: "3" },
-                            { name: qsTr("Settings"), key: "4" },
-                            { name: qsTr("About"), key: "5" }
-                        ]
+                        model: win.sectionModel
                         delegate: Button {
                             id: sectionButton
                             required property var modelData
-                            required property int index
                             Layout.fillWidth: true
                             flat: true
-                            checked: win.section === index
+                            checked: win.sidebarIndex === modelData.index
                             focusPolicy: Qt.NoFocus
                             Material.roundedScale: theme.radius
                             onClicked: {
-                                win.section = index
-                                if (index === 4) aboutDialog.open()
+                                win.sidebarIndex = modelData.index
+                                win.openSection(modelData.index)
                             }
                             contentItem: Label {
-                                text: sectionButton.modelData.name + "    " + sectionButton.modelData.key
+                                text: sectionButton.modelData.name
                                 color: sectionButton.checked ? theme.accent : theme.foreground
                                 elide: Text.ElideRight
                                 verticalAlignment: Text.AlignVCenter
@@ -208,12 +245,13 @@ ApplicationWindow {
                         function installSelected() { browse.installSelected() }
                         function refresh() { browse.refresh() }
                         function focusSearch() { browse.focusSearch() }
+                        function focusContent() { browse.focusSearch() }
                         function releaseFocus() { browse.releaseFocus() }
 
                         BrowseView {
                             id: browse
                             anchors.fill: parent
-                            onOpenSettingsRequested: win.section = 3
+                            onOpenSettingsRequested: win.openSection(4)
                         }
                     }
 
@@ -223,6 +261,7 @@ ApplicationWindow {
                         property alias searchActive: installed.searchActive
                         property alias dialogOpen: installed.dialogOpen
                         function focusSearch() { installed.focusSearch() }
+                        function focusContent() { installed.focusSearch() }
                         function releaseFocus() { installed.releaseFocus() }
                         function refresh() { installed.refresh() }
                         function updateCurrent() { installed.updateCurrent() }
@@ -233,7 +272,7 @@ ApplicationWindow {
                         InstalledView {
                             id: installed
                             anchors.fill: parent
-                            onOpenSettingsRequested: win.section = 3
+                            onOpenSettingsRequested: win.openSection(4)
                         }
                     }
 
@@ -243,15 +282,26 @@ ApplicationWindow {
                         property alias dialogOpen: backups.dialogOpen
                         function refresh() { backups.refresh() }
                         function backUpNow() { backups.backUpNow() }
+                        function focusContent() { backups.focusContent() }
 
                         BackupsView {
                             id: backups
                             anchors.fill: parent
-                            onOpenSettingsRequested: win.section = 3
+                            onOpenSettingsRequested: win.openSection(4)
                         }
                     }
 
-                    // Settings: paths, detected ESO folders, server and Save.
+                    // Help: shortcuts, how removal works and the paths in use.
+                    Item {
+                        id: helpPage
+                        function focusContent() { helpView.focusContent() }
+                        HelpView {
+                            id: helpView
+                            anchors.fill: parent
+                        }
+                    }
+
+                    // Settings: paths, detected ESO folders, server, bindings.
                     Item {
                         Flickable {
                             anchors.fill: parent
@@ -362,10 +412,193 @@ ApplicationWindow {
                                     id: serverCombo
                                     objectName: "serverCombo"
                                     Layout.fillWidth: true
-                                    model: [qsTr("live"), qsTr("liveeu")]
+                                    model: [qsTr("Live NA"), qsTr("Live EU")]
                                     currentIndex: backend.serverDir === "liveeu" ? 1 : 0
                                     onActivated: backend.serverDir = index === 1 ? "liveeu" : "live"
                                     Material.roundedScale: theme.radius
+                                }
+
+                                // Key bindings: one row per action, with live
+                                // capture, conflict feedback and reset.
+                                ColumnLayout {
+                                    id: keyBindingsSection
+                                    objectName: "keyBindingsSection"
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 8
+                                    spacing: 8
+
+                                    property string captureId: ""
+                                    property string captureRequest: ""
+                                    property string message: ""
+                                    property bool conflictPreviewRequest: false
+
+                                    onConflictPreviewRequestChanged: {
+                                        if (conflictPreviewRequest) {
+                                            message = "Ctrl+Q is already used by Quit."
+                                            conflictPreviewRequest = false
+                                        }
+                                    }
+                                    onCaptureRequestChanged: {
+                                        if (captureRequest !== "") {
+                                            startCapture(captureRequest)
+                                            captureRequest = ""
+                                        }
+                                    }
+
+                                    function startCapture(id) {
+                                        keyBindingsSection.captureId = id
+                                        keyBindingsSection.message = ""
+                                        win.capturingKey = true
+                                        captureFocus.forceActiveFocus()
+                                    }
+                                    function startCapturePreview() {
+                                        const id = keyBindings.bindings.length > 0 ? keyBindings.bindings[0].id : ""
+                                        if (id !== "") startCapture(id)
+                                    }
+                                    function keyName(key) {
+                                        if (key >= Qt.Key_A && key <= Qt.Key_Z) return String.fromCharCode(key)
+                                        if (key >= Qt.Key_0 && key <= Qt.Key_9) return String.fromCharCode(key)
+                                        switch (key) {
+                                        case Qt.Key_Escape: return "Escape"
+                                        case Qt.Key_Return: return "Return"
+                                        case Qt.Key_Enter: return "Enter"
+                                        case Qt.Key_Space: return "Space"
+                                        case Qt.Key_Tab: return "Tab"
+                                        case Qt.Key_Backspace: return "Backspace"
+                                        case Qt.Key_Delete: return "Delete"
+                                        case Qt.Key_Insert: return "Insert"
+                                        case Qt.Key_Home: return "Home"
+                                        case Qt.Key_End: return "End"
+                                        case Qt.Key_PageUp: return "PageUp"
+                                        case Qt.Key_PageDown: return "PageDown"
+                                        case Qt.Key_Left: return "Left"
+                                        case Qt.Key_Right: return "Right"
+                                        case Qt.Key_Up: return "Up"
+                                        case Qt.Key_Down: return "Down"
+                                        case Qt.Key_Question: return "?"
+                                        case Qt.Key_Slash: return "/"
+                                        case Qt.Key_Comma: return ","
+                                        case Qt.Key_Period: return "."
+                                        case Qt.Key_Colon: return ":"
+                                        case Qt.Key_Semicolon: return ";"
+                                        case Qt.Key_BracketLeft: return "["
+                                        case Qt.Key_BracketRight: return "]"
+                                        default: return ""
+                                        }
+                                    }
+                                    function combo(event) {
+                                        let parts = []
+                                        if (event.modifiers & Qt.ControlModifier) parts.push("Ctrl")
+                                        if (event.modifiers & Qt.AltModifier) parts.push("Alt")
+                                        if (event.modifiers & Qt.ShiftModifier) parts.push("Shift")
+                                        if (event.modifiers & Qt.MetaModifier) parts.push("Meta")
+                                        const name = keyBindingsSection.keyName(event.key)
+                                        if (name === "") return ""
+                                        parts.push(name)
+                                        return parts.join("+")
+                                    }
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Key bindings")
+                                        font.bold: true
+                                    }
+
+                                    Item {
+                                        id: captureFocus
+                                        objectName: "captureFocus"
+                                        Layout.preferredHeight: keyBindingsSection.captureId !== "" ? 28 : 0
+                                        focus: false
+                                        Keys.onPressed: function(event) {
+                                            if (keyBindingsSection.captureId === "")
+                                                return
+                                            event.accepted = true
+                                            if (event.key === Qt.Key_Escape) {
+                                                keyBindingsSection.captureId = ""
+                                                keyBindingsSection.message = qsTr("Rebinding cancelled.")
+                                                win.capturingKey = false
+                                                win.focusSidebar()
+                                                return
+                                            }
+                                            const combo = keyBindingsSection.combo(event)
+                                            if (combo === "")
+                                                return
+                                            const result = keyBindings.setBinding(keyBindingsSection.captureId, combo)
+                                            keyBindingsSection.message = result.message
+                                            if (result.ok) {
+                                                keyBindingsSection.captureId = ""
+                                                win.capturingKey = false
+                                                win.focusSidebar()
+                                            }
+                                        }
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            spacing: 8
+                                            visible: keyBindingsSection.captureId !== ""
+                                            Label {
+                                                text: qsTr("Press a key combination… Escape to cancel")
+                                                color: theme.accent
+                                            }
+                                        }
+                                    }
+                                    Label {
+                                        objectName: "bindingMessage"
+                                        Layout.fillWidth: true
+                                        visible: keyBindingsSection.message !== ""
+                                        text: keyBindingsSection.message
+                                        wrapMode: Text.Wrap
+                                        color: theme.colors.red || theme.foreground
+                                    }
+                                    Repeater {
+                                        model: keyBindings.bindings
+                                        delegate: RowLayout {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Label {
+                                                Layout.preferredWidth: 190
+                                                Layout.fillWidth: true
+                                                text: modelData.name
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                Layout.preferredWidth: 80
+                                                text: modelData.scope
+                                                color: theme.colors.muted || theme.foreground
+                                                font.pixelSize: 12
+                                            }
+                                            Label {
+                                                objectName: "bindingSequence"
+                                                Layout.preferredWidth: 100
+                                                text: modelData.sequence
+                                                color: theme.accent
+                                                font.bold: true
+                                            }
+                                            Button {
+                                                text: qsTr("Rebind")
+                                                focusPolicy: Qt.NoFocus
+                                                Material.roundedScale: theme.radius
+                                                onClicked: keyBindingsSection.startCapture(modelData.id)
+                                            }
+                                            Button {
+                                                text: qsTr("Reset")
+                                                focusPolicy: Qt.NoFocus
+                                                enabled: modelData.sequence !== modelData.defaultSequence
+                                                Material.roundedScale: theme.radius
+                                                onClicked: keyBindings.resetBinding(modelData.id)
+                                            }
+                                        }
+                                    }
+
+                                    Button {
+                                        text: qsTr("Reset all")
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        onClicked: {
+                                            keyBindings.resetAll()
+                                            keyBindingsSection.message = qsTr("All shortcuts are back to their defaults.")
+                                        }
+                                    }
                                 }
 
                                 Button {
@@ -396,8 +629,14 @@ ApplicationWindow {
                         }
                     }
 
-                    // About.
+                    // About: kept as a page and as a dialog, with roomy padding.
                     Item {
+                        id: aboutPage
+                        Item {
+                            id: aboutFocus
+                            objectName: "aboutFocus"
+                            anchors.fill: parent
+                        }
                         ColumnLayout {
                             anchors.fill: parent
                             anchors.margins: 32
@@ -433,9 +672,7 @@ ApplicationWindow {
     }
 
     // Dependencies are only known after the archives have been unpacked into
-    // staging. This dialog is the one point where the user decides whether to
-    // include them; Enter accepts, Escape cancels, and declining still installs
-    // the requested add-ons with an explicit warning.
+    // staging. Enter accepts, Escape cancels, declining still installs.
     Dialog {
         id: dependencyDialog
         objectName: "dependencyDialog"
@@ -469,7 +706,6 @@ ApplicationWindow {
             clip: true
             contentWidth: width
             contentHeight: dependencyColumn.implicitHeight
-            // A modal popup receives the keys before window shortcuts do.
             Keys.onEscapePressed: installer.cancelConfirmation()
             Keys.onReturnPressed: installer.confirmWithDependencies()
             Keys.onEnterPressed: installer.confirmWithDependencies()
@@ -487,7 +723,6 @@ ApplicationWindow {
                     wrapMode: Text.Wrap
                     color: theme.foreground
                 }
-
                 Label {
                     objectName: "dependencyInstalledHeading"
                     Layout.fillWidth: true
@@ -503,11 +738,7 @@ ApplicationWindow {
                         required property var modelData
                         Layout.fillWidth: true
                         spacing: 8
-                        Label {
-                            text: "✓"
-                            color: theme.accent
-                            font.bold: true
-                        }
+                        Label { text: "✓"; color: theme.accent; font.bold: true }
                         Label {
                             Layout.fillWidth: true
                             text: modelData.name + (modelData.author ? "  ·  " + modelData.author : "")
@@ -518,7 +749,6 @@ ApplicationWindow {
                         }
                     }
                 }
-
                 Label {
                     objectName: "dependencyToAddHeading"
                     Layout.fillWidth: true
@@ -551,7 +781,6 @@ ApplicationWindow {
                         }
                     }
                 }
-
                 Label {
                     objectName: "dependencyUnresolvedHeading"
                     Layout.fillWidth: true
@@ -602,10 +831,7 @@ ApplicationWindow {
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
                 onClicked: installer.confirmWithDependencies()
-                background: Rectangle {
-                    color: theme.accent
-                    radius: Math.min(4, theme.radius)
-                }
+                background: Rectangle { color: theme.accent; radius: Math.min(4, theme.radius) }
                 contentItem: Label {
                     text: dependencyConfirmButton.text
                     font: dependencyConfirmButton.font
@@ -634,7 +860,7 @@ ApplicationWindow {
             border.color: theme.colors.selection
             radius: theme.radius
         }
-        onClosed: win.firstRunDismissed = true
+        onClosed: { win.firstRunDismissed = true; win.focusSidebar() }
 
         Label {
             id: firstRunMessage
@@ -661,10 +887,7 @@ ApplicationWindow {
                 text: qsTr("Open Settings")
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
-                onClicked: {
-                    firstRun.close()
-                    win.section = 3
-                }
+                onClicked: { firstRun.close(); win.openSection(4) }
                 contentItem: Label {
                     text: openSettingsButton.text
                     font: openSettingsButton.font
@@ -694,30 +917,23 @@ ApplicationWindow {
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
             Repeater {
-                model: [
-                    { keys: "1–5", action: qsTr("Switch sections") },
-                    { keys: "Space", action: qsTr("Toggle selection or the updates filter") },
-                    { keys: "Return", action: qsTr("Install or update all add-ons") },
-                    { keys: "U", action: qsTr("Update the selected add-on") },
-                    { keys: "Delete", action: qsTr("Remove the selected add-on") },
-                    { keys: "B", action: qsTr("Back up SavedVariables") },
-                    { keys: "R", action: qsTr("Refresh backups") },
-                    { keys: "Ctrl+R", action: qsTr("Refresh the catalog") },
-                    { keys: "Ctrl+,", action: qsTr("Open Settings") },
-                    { keys: "A", action: qsTr("About this app") },
-                    { keys: "?", action: qsTr("Show or hide the shortcuts") },
-                    { keys: "Q", action: qsTr("Quit") }
-                ]
+                model: keyBindings.bindings
                 delegate: RowLayout {
                     required property var modelData
-                    spacing: 24
+                    spacing: 16
                     Label {
-                        Layout.preferredWidth: 64
-                        text: modelData.keys
+                        Layout.preferredWidth: 90
+                        text: modelData.sequence
                         color: theme.accent
                         font.bold: true
                     }
-                    Label { text: modelData.action }
+                    Label {
+                        Layout.preferredWidth: 150
+                        text: modelData.scope
+                        color: theme.colors.muted || theme.foreground
+                        font.pixelSize: 12
+                    }
+                    Label { text: modelData.name }
                 }
             }
         }
@@ -729,6 +945,7 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
+        padding: 32
         title: qsTr("About MMO Addon Manager")
         Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius
@@ -738,21 +955,28 @@ ApplicationWindow {
             border.color: theme.colors.selection
             radius: theme.radius
         }
-        Label {
-            objectName: "aboutText"
-            width: 410
-            wrapMode: Text.Wrap
+        ColumnLayout {
+            spacing: 12
             LayoutMirroring.enabled: win.rightToLeft
-            text: qsTr("MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0")
-        }
-        Label {
-            objectName: "aboutVersion"
-            LayoutMirroring.enabled: win.rightToLeft
-            text: qsTr("Version %1").arg(Qt.application.version)
-            color: theme.colors.muted || theme.foreground
+            LayoutMirroring.childrenInherit: true
+            Label {
+                objectName: "aboutText"
+                Layout.preferredWidth: 396
+                Layout.maximumWidth: 396
+                wrapMode: Text.Wrap
+                text: qsTr("MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0")
+            }
+            Label {
+                objectName: "aboutVersion"
+                text: qsTr("Version %1").arg(Qt.application.version)
+                color: theme.colors.muted || theme.foreground
+            }
+            // Twenty pixels of breathing room between the attribution and the
+            // bottom button row, even in a small window.
+            Item { Layout.preferredHeight: 20 }
         }
         footer: RowLayout {
-            spacing: 8
+            spacing: 12
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
             Button {

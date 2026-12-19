@@ -261,7 +261,41 @@ void Installer::begin(const QVariantList &uids, bool updateMode) {
     next();
 }
 
+bool Installer::isInstalledUid(const QString &uid) const {
+    if (!m_index || m_addonDir.isEmpty())
+        return false;
+    const QVariantMap addon = m_index->addonFor(uid);
+    for (const QVariant &entry : addon.value(QStringLiteral("dirs")).toList()) {
+        const QString folder = entry.toString();
+        if (!folder.isEmpty() && QFileInfo(m_addonDir + QLatin1Char('/') + folder).isDir())
+            return true;
+    }
+    return false;
+}
+
 void Installer::install(const QVariantList &uids) {
+    // An already-installed UID is never downloaded again. Filtering here
+    // protects the backend even if a stale UI somehow offers the row.
+    QVariantList allowed;
+    QStringList refused;
+    for (const QVariant &value : uids) {
+        const QString uid = value.toString();
+        if (isInstalledUid(uid))
+            refused << (m_index ? m_index->addonFor(uid).value(QStringLiteral("name")).toString() : uid);
+        else
+            allowed << value;
+    }
+    if (!refused.isEmpty()) {
+        const QString warning = tr("Already installed, so nothing was downloaded: %1.").arg(refused.join(QStringLiteral(", ")));
+        if (allowed.isEmpty()) {
+            setError(tr("These add-ons are already installed: %1.").arg(refused.join(QStringLiteral(", "))));
+            setWarning(warning);
+            return;
+        }
+        begin(allowed, false);
+        setWarning(warning); // begin() clears warnings; restore the refusal note.
+        return;
+    }
     begin(uids, false);
 }
 

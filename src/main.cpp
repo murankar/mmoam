@@ -19,6 +19,7 @@
 #include "backend.h"
 #include "installer.h"
 #include "installedmodel.h"
+#include "keybindings.h"
 #include "portalfilepicker.h"
 #include "theme.h"
 #include "translator.h"
@@ -66,6 +67,7 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+    KeyBindings keyBindings;
     AddonIndex addonIndex;
     Installer installer(&addonIndex);
     InstalledModel installed(&addonIndex, &installer);
@@ -107,9 +109,11 @@ int main(int argc, char *argv[]) {
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+    QObject::connect(&translator, &Translator::changed, &keyBindings, &KeyBindings::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
     engine.rootContext()->setContextProperty("addonIndex", &addonIndex);
     engine.rootContext()->setContextProperty("installer", &installer);
     engine.rootContext()->setContextProperty("installedModel", &installed);
@@ -147,6 +151,20 @@ int main(int argc, char *argv[]) {
         if (qEnvironmentVariableIsSet("OMARCHY_LOOK_HELP"))
             if (auto *overlay = engine.rootObjects().constFirst()->findChild<QObject *>("help"))
                 QMetaObject::invokeMethod(overlay, "open");
+        if (const QString section = qEnvironmentVariable("OMARCHY_LOOK_VIEW"); !section.isEmpty())
+            QQmlProperty::write(engine.rootObjects().constFirst(), "section", section.toInt());
+        if (qEnvironmentVariableIsSet("OMARCHY_LOOK_REBIND"))
+            if (auto *view = engine.rootObjects().constFirst()->findChild<QObject *>("keyBindingsSection")) {
+                QMetaObject::invokeMethod(view, "startCapturePreview");
+                if (qEnvironmentVariableIsSet("OMARCHY_LOOK_CONFLICT"))
+                    view->setProperty("conflictPreviewRequest", true);
+            }
+        if (auto *view = engine.rootObjects().constFirst()->findChild<QObject *>("installedView")) {
+            if (qEnvironmentVariableIsSet("OMARCHY_LOOK_BLOCK"))
+                view->setProperty("removalRequest", QStringLiteral("LibFoo"));
+            if (qEnvironmentVariableIsSet("OMARCHY_LOOK_ORPHANS"))
+                view->setProperty("orphanPreviewRequest", true);
+        }
         if (auto *view = engine.rootObjects().constFirst()->findChild<QObject *>("backupsView")) {
             if (qEnvironmentVariableIsSet("OMARCHY_LOOK_RESTORE"))
                 QMetaObject::invokeMethod(view, "showRestoreDialog");

@@ -57,6 +57,9 @@ public:
     void setBackupDir(const QString &dir);
 
     Q_INVOKABLE void install(const QVariantList &uids);
+    // True when a catalog UID's UIDir folders are already in AddOns. Used by
+    // Browse to disable its rows and by install() to refuse a double install.
+    Q_INVOKABLE bool isInstalledUid(const QString &uid) const;
     // User-initiated only: never called on startup or on a catalog refresh.
     Q_INVOKABLE void update(const QVariantList &uids);
     Q_INVOKABLE void clear();

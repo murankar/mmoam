@@ -1,14 +1,17 @@
 #include <QCryptographicHash>
+#include <QClipboard>
 #include <QDateTime>
 #include <QDir>
 #include <QHostAddress>
 #include <QFile>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -19,6 +22,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <functional>
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -29,6 +33,7 @@
 #include "dependencyresolver.h"
 #include "filepicker.h"
 #include "installer.h"
+#include "keybindings.h"
 #include "installedmodel.h"
 #include "manifest.h"
 #include "theme.h"
@@ -1004,8 +1009,16 @@ private slots:
                      server.baseUrl() + "/downloads/1.zip", {"LibAddonMenu-2.0"});
         Installer installer(&index, cache.filePath("installer"));
         installer.setAddonDir(addon);
-        QSignalSpy finished(&installer, &Installer::finished);
+        installer.setBackupDir(cache.filePath("backups"));
+        // A double install is refused before any download, with an in-app note.
+        QSignalSpy refused(&installer, &Installer::finished);
         installer.install({"1"});
+        QCOMPARE(refused.count(), 0);
+        QVERIFY(installer.error().contains(QStringLiteral("already installed")));
+        QVERIFY(QFileInfo::exists(addon + "/LibAddonMenu-2.0/old.txt"));
+        // An explicit update still replaces the folder and backs the old one up.
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.update({"1"});
         QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
         QCOMPARE(installer.items().first().toMap().value("state").toString(), QString("done"));
         QVERIFY(QFileInfo::exists(addon + "/LibAddonMenu-2.0/new.txt"));
@@ -1315,6 +1328,7 @@ private slots:
         installed.setAddonDir(addon);
         QCOMPARE(installed.updatesAvailable(), 3);
 
+        KeyBindings keyBindings(dir.filePath("config"));
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -1328,6 +1342,7 @@ private slots:
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -1355,6 +1370,7 @@ private slots:
 
         auto *search = item(window->contentItem(), "installedSearch");
         QVERIFY(search);
+        QVERIFY(QMetaObject::invokeMethod(window, "focusContent"));
         QVERIFY(search->property("activeFocus").toBool());
         QTest::keyClick(window, Qt::Key_S);
         QTest::keyClick(window, Qt::Key_K);
@@ -1427,6 +1443,7 @@ private slots:
         BackupManager backupMgr(&index);
         installed.setAddonDir(addon);
 
+        KeyBindings keyBindings(dir.filePath("config"));
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -1440,6 +1457,7 @@ private slots:
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -1453,8 +1471,8 @@ private slots:
         QCOMPARE(list->property("count").toInt(), 3);
         auto *search = item(window->contentItem(), "searchField");
         QVERIFY(search);
+        QVERIFY(QMetaObject::invokeMethod(window, "focusContent"));
         QVERIFY(search->property("activeFocus").toBool());
-        search->forceActiveFocus();
         QTest::keyClick(window, Qt::Key_L);
         QTest::keyClick(window, Qt::Key_I);
         QTest::keyClick(window, Qt::Key_B);
@@ -1738,6 +1756,7 @@ private slots:
         installed.setBackupDir(backups);
         installed.setAddonDir(addon);
 
+        KeyBindings keyBindings(dir.filePath("config"));
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -1751,6 +1770,7 @@ private slots:
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -2138,6 +2158,7 @@ private slots:
         backupMgr.setBackupDir(backups);
         backupMgr.setEsoRunningChecker([] { return false; });
 
+        KeyBindings keyBindings(dir.filePath("config"));
         QQmlApplicationEngine engine;
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
@@ -2151,6 +2172,7 @@ private slots:
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -2213,14 +2235,113 @@ private slots:
         QCoreApplication::removeTranslator(&translator);
     }
 
-    void windowLoadsAndGatesFirstRun() {
+    void keyBindingsDefaultsOverridePersistConflictAndReset() {
         QTemporaryDir dir;
-        Translator translator(dir.path() + "/language");
+        KeyBindings keys(dir.path());
+        QCOMPARE(keys.bindings().size(), 22);
+        QCOMPARE(keys.sequenceFor("quit"), QString("Q"));
+        QCOMPARE(keys.sequenceFor("shortcuts"), QString("?"));
+        QCOMPARE(keys.sequenceFor("focusContent"), QString("Ctrl+Right"));
+        QCOMPARE(keys.sequenceFor("toggleSelection"), QString("Space"));
+        QCOMPARE(keys.sequenceFor("toggleUpdates"), QString("Space"));
+        QCOMPARE(keys.sequenceFor("removeSelected"), QString("Delete"));
+        QCOMPARE(keys.defaultFor("quit"), QString("Q"));
+
+        // Empty and partial combinations are refused without a change.
+        QVERIFY(!keys.setBinding("quit", "").value("ok").toBool());
+        QVERIFY(!keys.setBinding("quit", "Ctrl").value("ok").toBool());
+        QCOMPARE(keys.sequenceFor("quit"), QString("Q"));
+
+        // A global conflict is refused and names the other action.
+        const QVariantMap conflict = keys.setBinding("quit", "A");
+        QVERIFY(!conflict.value("ok").toBool());
+        QVERIFY(conflict.value("message").toString().contains(QStringLiteral("About this app")));
+        QCOMPARE(keys.sequenceFor("quit"), QString("Q"));
+
+        // The same key in a different scope is fine; inside one scope it is not.
+        QVERIFY(keys.setBinding("toggleSelection", "Delete").value("ok").toBool());
+        QVERIFY(!keys.setBinding("updateSelected", "Space").value("ok").toBool());
+        QCOMPARE(keys.sequenceFor("updateSelected"), QString("U"));
+
+        // Overrides are written to settings.json and picked up on startup.
+        QVERIFY(keys.setBinding("quit", "Ctrl+Q").value("ok").toBool());
+        const QJsonObject saved = readCatalog(dir.path() + "/settings.json");
+        QCOMPARE(saved.value("keyBindings").toObject().value("quit").toString(), QString("Ctrl+Q"));
+        KeyBindings reloaded(dir.path());
+        QCOMPARE(reloaded.sequenceFor("quit"), QString("Ctrl+Q"));
+
+        QVERIFY(reloaded.resetBinding("quit"));
+        QCOMPARE(reloaded.sequenceFor("quit"), QString("Q"));
+        KeyBindings afterReset(dir.path());
+        QCOMPARE(afterReset.sequenceFor("quit"), QString("Q"));
+
+        QVERIFY(afterReset.setBinding("quit", "Ctrl+Q").value("ok").toBool());
+        QVERIFY(afterReset.setBinding("about", "Ctrl+A").value("ok").toBool());
+        afterReset.resetAll();
+        QCOMPARE(afterReset.sequenceFor("quit"), QString("Q"));
+        QCOMPARE(afterReset.sequenceFor("about"), QString("A"));
+        KeyBindings clean(dir.path());
+        QCOMPARE(clean.sequenceFor("quit"), QString("Q"));
+        QCOMPARE(clean.sequenceFor("about"), QString("A"));
+    }
+
+    void settingsSaveKeepsKeyBindings() {
+        QTemporaryDir dir;
+        const QString config = dir.filePath("config");
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(makeAddonDir(addon));
+        KeyBindings keys(config);
+        QVERIFY(keys.setBinding("quit", "Ctrl+Q").value("ok").toBool());
+        Backend backend(config, dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        const QJsonObject saved = readCatalog(config + "/settings.json");
+        QCOMPARE(saved.value("keyBindings").toObject().value("quit").toString(), QString("Ctrl+Q"));
+        KeyBindings reloaded(config);
+        QCOMPARE(reloaded.sequenceFor("quit"), QString("Ctrl+Q"));
+    }
+
+    void serverLabelsUseLiveNames() {
+        QTemporaryDir home;
+        const QString base = home.path()
+            + "/.steam/steam/steamapps/compatdata/306130/pfx/drive_c/users/steamuser/Documents/Elder Scrolls Online";
+        QVERIFY(makeAddonDir(base + "/live/AddOns"));
+        QVERIFY(makeAddonDir(base + "/liveeu/AddOns"));
+        Backend backend(home.filePath("config"), home.path());
+        QCOMPARE(backend.serverLabel("live"), QString("Live NA"));
+        QCOMPARE(backend.serverLabel("liveeu"), QString("Live EU"));
+        const QVariantList candidates = backend.candidates();
+        QVERIFY(candidates.size() >= 2);
+        QStringList labels;
+        for (const QVariant &entry : candidates)
+            labels << entry.toMap().value("label").toString();
+        QVERIFY(labels.contains(QStringLiteral("Live NA")));
+        QVERIFY(labels.contains(QStringLiteral("Live EU")));
+
+        const QString addon = base + "/live/AddOns";
+        QVERIFY(makeAddonDir(addon + "/SkyUI"));
+        backend.setAddonDir(addon);
+        QCOMPARE(backend.savedVariablesDir(), QDir::cleanPath(base + "/live/SavedVariables"));
+    }
+
+    void helpViewShowsShortcutsInstructionsPathsAndCopies() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        const QString base = home
+            + "/.steam/steam/steamapps/compatdata/306130/pfx/drive_c/users/steamuser/Documents/Elder Scrolls Online";
+        const QString addon = base + "/live/AddOns";
+        const QString backups = dir.filePath("backups");
+        QVERIFY(makeAddonDir(addon));
+        QVERIFY(makeAddonDir(backups));
+        Translator translator(dir.filePath("language"));
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend(dir.path() + "/config", dir.path() + "/home");
+        Backend backend(dir.filePath("config"), home);
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
         FakePicker picker;
         backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        QVERIFY(keys.setBinding("quit", "Ctrl+Q").value("ok").toBool());
         AddonIndex index(dir.filePath("cache"));
         Installer installer(&index, dir.filePath("installer"));
         InstalledModel installed(&index, &installer);
@@ -2235,10 +2356,499 @@ private slots:
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
         engine.rootContext()->setContextProperty("addonIndex", &index);
         engine.rootContext()->setContextProperty("installer", &installer);
         engine.rootContext()->setContextProperty("installedModel", &installed);
         engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 3);
+
+        auto *view = item(window->contentItem(), "helpView");
+        QVERIFY(view);
+        auto *instructions = item(window->contentItem(), "removalInstructions");
+        QVERIFY(instructions);
+        QVERIFY(instructions->property("text").toString().contains(QStringLiteral("cannot be removed")));
+
+        // The shortcut table reads the same registry, including the override.
+        QList<QQuickItem *> all;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *from) {
+            for (QQuickItem *child : from->childItems()) {
+                all << child;
+                walk(child);
+            }
+        };
+        walk(view);
+        bool sawOverride = false;
+        for (QQuickItem *entry : all)
+            if (entry->objectName() == "shortcutKey" && entry->property("text").toString() == "Ctrl+Q")
+                sawOverride = true;
+        QVERIFY(sawOverride);
+
+        QStringList paths;
+        for (QQuickItem *entry : all)
+            if (entry->objectName() == "pathField")
+                paths << entry->property("text").toString();
+        QVERIFY(paths.contains(QDir::toNativeSeparators(addon)) || paths.contains(addon));
+        QVERIFY(paths.contains(backend.savedVariablesDir()));
+        QVERIFY(paths.contains(QDir::toNativeSeparators(backups)) || paths.contains(backups));
+        QVERIFY(paths.contains(QStringLiteral("~/.steam/steam/steamapps/compatdata/306130/pfx/drive_c/users/steamuser/Documents/Elder Scrolls Online/")));
+
+        // Copy puts the exact path on the clipboard through the backend.
+        QList<QQuickItem *> buttons;
+        for (QQuickItem *entry : all)
+            if (entry->objectName() == "copyPathButton")
+                buttons << entry;
+        QVERIFY(buttons.size() >= 2);
+        QVERIFY(QMetaObject::invokeMethod(buttons.first(), "clicked"));
+        QCOMPARE(QGuiApplication::clipboard()->text(), paths.first());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void focusStartsOnSidebarAndContentIsExplicit() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *later = window->findChild<QObject *>("firstRunDialog");
+        QVERIFY(later);
+        QTRY_VERIFY(later->property("opened").toBool());
+        auto *dismiss = window->findChild<QObject *>("firstRunSettingsButton");
+        QVERIFY(QMetaObject::invokeMethod(dismiss, "clicked"));
+        QTRY_VERIFY(!later->property("visible").toBool());
+
+        auto *sidebar = item(window->contentItem(), "sidebarFocus");
+        QVERIFY(sidebar);
+        QVERIFY(sidebar->property("activeFocus").toBool());
+        QCOMPARE(window->property("sidebarIndex").toInt(), 4);
+
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(window->property("sidebarIndex").toInt(), 5);
+        QTest::keyClick(window, Qt::Key_Up);
+        QTest::keyClick(window, Qt::Key_Up);
+        QCOMPARE(window->property("sidebarIndex").toInt(), 3);
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(window->property("section").toInt(), 3);
+        QVERIFY(sidebar->property("activeFocus").toBool());
+
+        // Move into the content with the rebindable Focus content action.
+        QTest::keyClick(window, Qt::Key_Right, Qt::ControlModifier);
+        auto *helpFocusItem = item(window->contentItem(), "helpFocus");
+        QVERIFY(helpFocusItem);
+        QVERIFY(helpFocusItem->property("activeFocus").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(sidebar->property("activeFocus").toBool());
+
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(window->property("sidebarIndex").toInt(), 4);
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(window->property("section").toInt(), 4);
+        QTest::keyClick(window, Qt::Key_Right, Qt::ControlModifier);
+        auto *field = item(window->contentItem(), "addonField");
+        QVERIFY(field);
+        QVERIFY(field->property("activeFocus").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(sidebar->property("activeFocus").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void settingsKeyBindingCaptureAndConflict() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *gate = window->findChild<QObject *>("firstRunDialog");
+        QTRY_VERIFY(gate->property("opened").toBool());
+        QVERIFY(QMetaObject::invokeMethod(window->findChild<QObject *>("firstRunSettingsButton"), "clicked"));
+        QTRY_VERIFY(!gate->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+        QCOMPARE(window->property("section").toInt(), 4);
+
+        auto *section = window->findChild<QObject *>("keyBindingsSection");
+        QVERIFY(section);
+        auto *message = item(window->contentItem(), "bindingMessage");
+        QVERIFY(message);
+
+        section->setProperty("captureRequest", QStringLiteral("quit"));
+        QTest::keyClick(window, Qt::Key_Q, Qt::ControlModifier);
+        QCOMPARE(keys.sequenceFor("quit"), QString("Ctrl+Q"));
+        QCOMPARE(message->property("text").toString(), QString());
+
+        section->setProperty("captureRequest", QStringLiteral("about"));
+        QTest::keyClick(window, Qt::Key_Q, Qt::ControlModifier);
+        QVERIFY(message->property("text").toString().contains(QStringLiteral("already used by")));
+        QCOMPARE(keys.sequenceFor("about"), QString("A"));
+
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(window->property("capturingKey").toBool(), false);
+
+        // A rebind is applied to the live Shortcut, not just to the settings.
+        section->setProperty("captureRequest", QStringLiteral("goBackups"));
+        QTest::keyClick(window, Qt::Key_G); // captured as the new binding
+        QCOMPARE(keys.sequenceFor("goBackups"), QString("G"));
+        QTest::keyClick(window, Qt::Key_G); // now activates the live shortcut
+        QCOMPARE(window->property("section").toInt(), 2);
+        QTest::keyClick(window, Qt::Key_3);
+        QCOMPARE(window->property("section").toInt(), 2);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void browseDisablesInstalledRowsAndShowsDividers() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        const QString backups = dir.filePath("backups");
+        writeFixture(cache);
+        QVERIFY(writeAddonManifest(addon, "SkyUI", "SkyUI", "1.0"));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(cache);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        QVERIFY(index.search("", "", 0).size() >= 1);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        QList<QQuickItem *> allItems;
+        std::function<void(QQuickItem *)> collect = [&](QQuickItem *from) {
+            for (QQuickItem *child : from->childItems()) {
+                allItems << child;
+                collect(child);
+            }
+        };
+        collect(window->contentItem());
+        QQuickItem *badge = nullptr;
+        for (QQuickItem *entry : allItems)
+            if (entry->objectName() == "installedBadge" && entry->property("visible").toBool())
+                badge = entry;
+        QVERIFY(badge);
+        QQuickItem *check = nullptr;
+        std::function<void(QQuickItem *)> findCheck = [&](QQuickItem *from) {
+            for (QQuickItem *child : from->childItems()) {
+                if (child->objectName() == "addonCheck") check = child;
+                findCheck(child);
+            }
+        };
+        findCheck(badge->parentItem());
+        QVERIFY(check);
+        QVERIFY(!check->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(check, "clicked"));
+        auto *selection = item(window->contentItem(), "selectionLabel");
+        QVERIFY(selection);
+        QVERIFY(selection->property("text").toString().startsWith(QStringLiteral("0")));
+
+        QList<QQuickItem *> all;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *from) {
+            for (QQuickItem *child : from->childItems()) {
+                all << child;
+                walk(child);
+            }
+        };
+        walk(window->contentItem());
+        int dividers = 0;
+        for (QQuickItem *entry : all)
+            if (entry->objectName() == "rowDivider" && entry->property("visible").toBool())
+                ++dividers;
+        QVERIFY(dividers > 0);
+
+        // The backend refuses the UID even if a stale UI submits it.
+        installer.install({"2"});
+        QVERIFY(installer.error().contains(QStringLiteral("already installed")));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void removalBlockedByDependentAddon() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(writeAddonManifest(addon, "LibFoo", "LibFoo", "1.0", "## IsLibrary: true\n"));
+        QVERIFY(writeAddonManifest(addon, "Consumer", "Consumer", "1.0", "## DependsOn: LibFoo >=1.0\n"));
+        AddonIndex index(dir.filePath("cache"));
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        installed.setBackupDir(backups);
+
+        const QVariantMap lib = installedRow(installed, "LibFoo");
+        QVERIFY(!lib.isEmpty());
+        const QVariantMap check = installed.removalCheck(lib.value("key").toString());
+        QVERIFY(check.value("blocked").toBool());
+        QVERIFY(check.value("dependents").toStringList().contains(QStringLiteral("Consumer")));
+        QVERIFY(check.value("orphans").toList().isEmpty());
+        QCOMPARE(installed.count(), 2);
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *view = item(window->contentItem(), "installedView");
+        QVERIFY(view);
+        view->setProperty("removalRequest", lib.value("key").toString());
+        auto *block = window->findChild<QObject *>("blockRemoveDialog");
+        QVERIFY(block);
+        QTRY_VERIFY(block->property("opened").toBool());
+        auto *message = window->findChild<QObject *>("blockRemoveMessage");
+        QVERIFY(message->property("text").toString().contains(QStringLiteral("Consumer")));
+        // Dismissing the block changes nothing.
+        QVERIFY(QFileInfo::exists(addon + "/LibFoo"));
+        QVERIFY(!installed.statusMessage().contains(QStringLiteral("Removed")));
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void orphanLibrariesOfferedAfterRemoval() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(writeAddonManifest(addon, "MainAddon", "MainAddon", "1.0",
+                                   "## DependsOn: LibA, LibB\n"));
+        QVERIFY(writeAddonManifest(addon, "LibA", "LibA", "1.0",
+                                   "## IsLibrary: true\n## DependsOn: LibStub\n"));
+        QVERIFY(writeAddonManifest(addon, "LibB", "LibB", "1.0", "## IsLibrary: true\n"));
+        QVERIFY(writeAddonManifest(addon, "LibStub", "LibStub", "1.0", "## IsLibrary: true\n"));
+        QVERIFY(writeAddonManifest(addon, "Other", "Other", "1.0", "## DependsOn: LibB\n"));
+        AddonIndex index(dir.filePath("cache"));
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        installed.setBackupDir(backups);
+        QCOMPARE(installed.count(), 5);
+
+        const QVariantMap main = installedRow(installed, "MainAddon");
+        QVERIFY(!main.isEmpty());
+        const QVariantMap check = installed.removalCheck(main.value("key").toString());
+        QVERIFY(!check.value("blocked").toBool());
+        const QVariantList orphans = check.value("orphans").toList();
+        QCOMPARE(orphans.size(), 2);
+        QStringList titles;
+        for (const QVariant &entry : orphans)
+            titles << entry.toMap().value("title").toString();
+        QVERIFY(titles.contains(QStringLiteral("LibA")));
+        QVERIFY(titles.contains(QStringLiteral("LibStub")));
+        QVERIFY(!titles.contains(QStringLiteral("LibB"))); // still used by Other
+
+        // Keep: nothing else changes and the outcome is explained.
+        installed.keepLibraries(titles);
+        QVERIFY(installed.statusMessage().contains(QStringLiteral("Kept these libraries")));
+        for (const char *folder : {"LibA", "LibStub", "LibB"})
+            QVERIFY(QFileInfo::exists(addon + QLatin1Char('/') + folder));
+
+        // Remove them too: each goes through the same backed-up removal path.
+        QStringList keys;
+        for (const QVariant &entry : orphans)
+            keys << entry.toMap().value("key").toString();
+        QVERIFY(installed.remove(main.value("key").toString()));
+        QVERIFY(installed.removeMany(keys));
+        QVERIFY(installed.statusMessage().contains(QStringLiteral("Removed unneeded libraries")));
+        QVERIFY(!QFileInfo::exists(addon + "/MainAddon"));
+        QVERIFY(!QFileInfo::exists(addon + "/LibA"));
+        QVERIFY(!QFileInfo::exists(addon + "/LibStub"));
+        QVERIFY(QFileInfo::exists(addon + "/LibB"));
+        const QStringList stamps = QDir(backups + "/addons").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QCOMPARE(stamps.size(), 3);
+    }
+
+    void aboutDialogHasRoomyPadding() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *dialog = window->findChild<QObject *>("aboutDialog");
+        QVERIFY(dialog);
+        QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("padding").toInt(), 32);
+        auto *text = window->findChild<QObject *>("aboutText");
+        QVERIFY(text);
+        QVERIFY(text->property("text").toString().contains(QStringLiteral("UriX3")));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void windowLoadsAndGatesFirstRun() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.path() + "/config", dir.path() + "/home");
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(dir.filePath("cache"));
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -2259,7 +2869,7 @@ private slots:
         QVERIFY(openSettings);
         QVERIFY(QMetaObject::invokeMethod(openSettings, "clicked"));
         QTRY_VERIFY(!firstRun->property("visible").toBool());
-        QCOMPARE(window->property("section").toInt(), 3);
+        QCOMPARE(window->property("section").toInt(), 4);
         auto *banner = item(window->contentItem(), "setupBanner");
         QVERIFY(banner);
         QVERIFY(banner->property("visible").toBool());
@@ -2284,7 +2894,7 @@ private slots:
         QTRY_VERIFY(!help->property("visible").toBool());
 
         QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
-        QCOMPARE(window->property("section").toInt(), 3);
+        QCOMPARE(window->property("section").toInt(), 4);
         QTest::keyClick(window, '2');
         QCOMPARE(window->property("section").toInt(), 1);
 
