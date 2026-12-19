@@ -116,14 +116,19 @@ directly (also rebindable as *Go to TTC*). `--version` prints `mmoam 0.1.0` and
 
 The sidebar's **TTC** section (index 6, shortcut `7`) keeps Tamriel Trade
 Centre price tables fresh. Controls sit at the top: **Mode** (Off / While MMO
-Addon Manager is open / Persistent), update interval in seconds (default 1),
-auto-off hours (default 6, 0 = never), region (NA / EU / NA and EU) and
-**Update now**. The updater downloads price tables from the public TTC
-endpoints for the selected region, extracts only `PriceTable*.lua` entries
-(strict allowlist), atomically replaces them inside
-`<AddOns>/TamrielTradeCentre/`, and refuses to run while ESO is running. It
-never touches add-on source files, `Client/` or SavedVariables. The bottom of
-the view shows the service state, status message and a read-only log pane.
+Addon Manager is open / Persistent), update interval in seconds (default 21600
+= 6 hours; clamped to 900–86400, i.e. 15 minutes–24 hours), auto-off hours
+(default 6, 0 = never), region (NA / EU / NA and EU) and **Update now**. The
+updater downloads price tables from the public TTC endpoints for the selected
+region, extracts only `PriceTable*.lua` entries (strict allowlist; rejected
+entries are logged with their pathname), atomically replaces them inside
+`<AddOns>/TamrielTradeCentre/`, and refuses to run while ESO is running. A
+region whose existing price table is younger than the interval is skipped
+without downloading; TTC rate-limits (HTTP 429) rapid downloads and publishes
+about once a day, so failed downloads trigger an exponential backoff starting
+at the interval and capped at 1 hour, reset on success. It never touches
+add-on source files, `Client/` or SavedVariables. The bottom of the view shows
+the service state, status message and a read-only log pane.
 
 Persistent mode uses the systemd user service `mmoam-ttc.service`
 (`share/mmoam-ttc.service`, installed to
@@ -215,7 +220,7 @@ enabled per user with `systemctl --user`, no sudo.
 
 | Location | Contents |
 | --- | --- |
-| `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`/`pts`), `setupComplete`, `ptsEnabled` (off by default) and the PTS dialog defaults `ptsCopyDefault` (`copy`/`skip`/empty) and `ptsSwitchDefault` (`switch`/`stay`/empty), written as soon as a dialog's permanent-choice box is ticked. TTC keys: `ttcMode` (`off`/`whileOpen`/`persistent`), `ttcIntervalSeconds` (default 1), `ttcAutoOffHours` (default 6, 0 = never) and `ttcRegion` (`na`/`eu`/`both`). Written atomically; the rest is applied only on Save. |
+| `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`/`pts`), `setupComplete`, `ptsEnabled` (off by default) and the PTS dialog defaults `ptsCopyDefault` (`copy`/`skip`/empty) and `ptsSwitchDefault` (`switch`/`stay`/empty), written as soon as a dialog's permanent-choice box is ticked. TTC keys: `ttcMode` (`off`/`whileOpen`/`persistent`), `ttcIntervalSeconds` (default 21600 = 6 h, clamped 900–86400), `ttcAutoOffHours` (default 6, 0 = never) and `ttcRegion` (`na`/`eu`/`both`). Written atomically; the rest is applied only on Save. |
 | `~/.cache/mmoam/` | `index.json`, `categories.json`, `details/<UID>.json` and `downloads/<UID>.zip`; the catalog is considered stale after 24 hours. |
 | `~/.local/state/mmoam/ttc.log` | TTC updater log; its sibling `ttc-heartbeat` records the last time mmoam was open so persistent mode can auto-off after `ttcAutoOffHours` without activity. |
 | `<backupDir>/savedvars/<epoch-ms>/` | `SavedVariables/` (the whole tree), `AddOnSettings.txt` and `manifest.json` with the UTC time, server directory, owning add-ons and unmapped files. |

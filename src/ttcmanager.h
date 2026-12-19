@@ -85,6 +85,8 @@ private:
     void setServiceState(const QString &state);
     void setStatusMessage(const QString &message);
     void setBusy(bool busy);
+    void recordDownloadFailure();
+    void resetBackoff();
     bool extractPriceTables(const QByteArray &zip, QMap<QString, QByteArray> *files, QString *error);
     QByteArray fetch(const QUrl &url, QString *error);
     int runCommand(const QStringList &args);
@@ -94,8 +96,10 @@ private:
     QString m_stateDir;
     QString m_addonDir;
     QString m_mode = QStringLiteral("off");
-    int m_intervalSeconds = 1;
+    int m_intervalSeconds = 21600;
     int m_autoOffHours = 6;
+    int m_backoffSeconds = 0;
+    qint64 m_nextAttemptMs = 0;
     QString m_region = QStringLiteral("na");
     QString m_serviceState = QStringLiteral("off");
     QString m_statusMessage;

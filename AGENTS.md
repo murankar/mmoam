@@ -179,9 +179,15 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   which stays unmodified and working). Downloads NA/EU price tables, extracts
   only `PriceTable*.lua` (strict allowlist), atomically replaces them under
   `<AddOns>/TamrielTradeCentre/`, refuses while ESO is running, and never
-  touches addon source, `Client/` or SavedVariables. Modes Off / While open /
-  Persistent; interval (default 1 s), auto-off hours (default 6, 0 = never),
-  region (NA/EU/both), Update now, service state/status and read-only log.
+  touches addon source, `Client/` or SavedVariables. Rejected archive entries
+  are logged with their pathname. Modes Off / While open / Persistent;
+  interval (default 6 h / 21600 s, clamped 15 min–24 h), auto-off hours
+  (default 6, 0 = never), region (NA/EU/both), Update now, service
+  state/status and read-only log. Regions whose existing `PriceTableNA.lua` /
+  `PriceTableEU.lua` is younger than the interval are skipped ("fresh;
+  skipping the download"); failed downloads trigger an exponential backoff
+  (starts at the interval, capped at 1 h, paused until then) that success
+  resets — TTC returns HTTP 429 on rapid polls and publishes about daily.
   Persistent mode runs `share/mmoam-ttc.service` → `mmoam --ttc-headless` via
   `systemctl --user` (no sudo); auto-off stops the service after the configured
   time, opening mmoam touches a heartbeat resetting the deadline, and a stopped
@@ -191,7 +197,7 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 
 | Location | Contents |
 | --- | --- |
-| `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`/`pts`), `setupComplete`, `keyBindings`, `ptsEnabled`, `ptsCopyDefault` (`copy`/`skip`/`""`), `ptsSwitchDefault` (`switch`/`stay`/`""`), `ttcMode` (`off`/`whileOpen`/`persistent`), `ttcIntervalSeconds` (default 1), `ttcAutoOffHours` (default 6, 0 = never), `ttcRegion` (`na`/`eu`/`both`); written atomically (QSaveFile). The PTS defaults are persisted on their own as soon as a dialog's permanent choice is made; TTC keys persist immediately on change. `MMOAM_CONFIG_DIR` overrides the directory. |
+| `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`/`pts`), `setupComplete`, `keyBindings`, `ptsEnabled`, `ptsCopyDefault` (`copy`/`skip`/`""`), `ptsSwitchDefault` (`switch`/`stay`/`""`), `ttcMode` (`off`/`whileOpen`/`persistent`), `ttcIntervalSeconds` (default 21600 = 6 h, clamped 900–86400), `ttcAutoOffHours` (default 6, 0 = never), `ttcRegion` (`na`/`eu`/`both`); written atomically (QSaveFile). The PTS defaults are persisted on their own as soon as a dialog's permanent choice is made; TTC keys persist immediately on change. `MMOAM_CONFIG_DIR` overrides the directory. |
 | `~/.cache/mmoam/` | Default `QStandardPaths::CacheLocation`: `index.json`, `categories.json`, `details/<UID>.json`, `downloads/<UID>.zip`; catalog considered stale after 24 h (`kMaxAgeMs` in `addonindex.h`), and a failed refresh keeps the cached catalog. No dedicated `images/` dir: image URLs come from the cached details JSON and are loaded by QML with an app-icon fallback. `XDG_CACHE_HOME` relocates this tree. |
 | `~/.local/state/mmoam/` | `ttc.log` (TTC updater log) and `ttc-heartbeat` (touched when mmoam opens; persistent-mode auto-off stops the service after `ttcAutoOffHours` without activity). `MMOAM_STATE_DIR` overrides the directory. |
 | `<backupDir>/savedvars/<epoch-ms>/` | Whole `SavedVariables/`, `AddOnSettings.txt`, `manifest.json` (UTC time, server, owning add-ons, unmapped files). |
@@ -216,7 +222,9 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   writes; `qsTr` / `tr` with `en.json` + `da.json` kept in sync (tests check
   both catalogs); use `theme.radius` / `Material.roundedScale` for rounding.
 - Single-key shortcuts are muted while a text field/dialog has focus; number
-  shortcuts `1`–`7` work silently but are not advertised on the sidebar.
+  shortcuts `1`–`7` work silently but are not advertised on the sidebar. TTC
+  SpinBoxes count as text input for that `typing` guard, so digit/numpad keys
+  edit the interval instead of switching sidebar sections.
 - TTC is a clean-room implementation from public TTC formats only: never port
   or copy code from the third-party `Linux_Tamriel_Trade_Center.sh` script
   (leave it unmodified). The persistent TTC service runs headless via
@@ -256,6 +264,8 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 - **Enable/disable add-ons** by editing `AddOnSettings.txt` from Installed
   (today the app only installs/removes folders).
 - **Hover tooltip for descriptions** (the details pane already exists).
+- **TTC `Retry-After` header**: not honored yet because `HttpClient` does not
+  expose response headers; failed downloads use the exponential backoff above.
 - **Non-pacman packaging** (after the Arch recipe is stable; Arch/pacman is
   the only supported format today): `.deb` and `.rpm` (e.g. CMake CPack or
   nfpm), Flatpak — recommended for Bazzite and other immutable systems such as

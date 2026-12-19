@@ -3812,7 +3812,7 @@ private slots:
         {
             TtcManager mgr(config.path(), state.path());
             QCOMPARE(mgr.mode(), QString("off"));
-            QCOMPARE(mgr.intervalSeconds(), 1);
+            QCOMPARE(mgr.intervalSeconds(), 21600);
             QCOMPARE(mgr.autoOffHours(), 6);
             QCOMPARE(mgr.region(), QString("na"));
             QCOMPARE(mgr.addonDir(), addon);
@@ -3823,18 +3823,18 @@ private slots:
             mgr.setRegion("eu");
             mgr.setMode("whileOpen");
             QCOMPARE(mgr.mode(), QString("whileOpen"));
-            QCOMPARE(mgr.intervalSeconds(), 30);
+            QCOMPARE(mgr.intervalSeconds(), 900);
 
             const QJsonObject saved = readCatalog(config.filePath("settings.json"));
             QCOMPARE(saved.value("ttcMode").toString(), QString("whileOpen"));
-            QCOMPARE(saved.value("ttcIntervalSeconds").toInt(), 30);
+            QCOMPARE(saved.value("ttcIntervalSeconds").toInt(), 900);
             QCOMPARE(saved.value("ttcAutoOffHours").toInt(), 12);
             QCOMPARE(saved.value("ttcRegion").toString(), QString("eu"));
             QCOMPARE(saved.value("addonDir").toString(), addon);
             QCOMPARE(saved.value("keepMe").toBool(), true);
 
             mgr.setIntervalSeconds(0);
-            QCOMPARE(mgr.intervalSeconds(), 1);
+            QCOMPARE(mgr.intervalSeconds(), 900);
             mgr.setIntervalSeconds(999999);
             QCOMPARE(mgr.intervalSeconds(), 86400);
             mgr.setAutoOffHours(-1);
@@ -4084,6 +4084,157 @@ private slots:
         QCOMPARE(mgr.mode(), QString("off"));
     }
 
+
+    void ttcRunOnceSkipsFreshPriceTable() {
+        QTemporaryDir config, state;
+        const QString addon = config.filePath("AddOns");
+        const QString ttcDir = addon + "/TamrielTradeCentre";
+        QVERIFY(makeAddonDir(ttcDir));
+        QVERIFY(write(ttcDir + "/PriceTableNA.lua", "fresh"));
+        QJsonObject settings;
+        settings.insert("addonDir", addon);
+        QVERIFY(write(config.filePath("settings.json"), QJsonDocument(settings).toJson()));
+
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/download/PriceTable",
+                             makeZip({{"PriceTableNA.lua", QByteArray("updated")}}));
+        struct EnvBase {
+            QByteArray name = QByteArray("MMOAM_TTC_API_BASE");
+            explicit EnvBase(const QByteArray &value) { qputenv(name.constData(), value); }
+            ~EnvBase() { qunsetenv(name.constData()); }
+        } env(server.baseUrl().toUtf8());
+
+        TtcManager mgr(config.path(), state.path());
+        mgr.setEsoRunningChecker([] { return false; });
+        QVERIFY(mgr.runOnce());
+        QVERIFY(server.hits.isEmpty());
+        QCOMPARE(content(ttcDir + "/PriceTableNA.lua"), QByteArray("fresh"));
+        QVERIFY(mgr.logText().contains("Price table for NA is fresh; skipping the download."));
+
+        {
+            QFile file(ttcDir + "/PriceTableNA.lua");
+            QVERIFY(file.open(QIODevice::ReadWrite));
+            QVERIFY(file.setFileTime(QDateTime::currentDateTime().addDays(-1),
+                                     QFileDevice::FileModificationTime));
+            file.close();
+        }
+        QVERIFY(mgr.runOnce());
+        QCOMPARE(server.hits.size(), 1);
+        QCOMPARE(content(ttcDir + "/PriceTableNA.lua"), QByteArray("updated"));
+    }
+
+    void ttcRunOnceBacksOffAfterFailure() {
+        QTemporaryDir config, state;
+        const QString addon = config.filePath("AddOns");
+        const QString ttcDir = addon + "/TamrielTradeCentre";
+        QVERIFY(makeAddonDir(ttcDir));
+        QJsonObject settings;
+        settings.insert("addonDir", addon);
+        QVERIFY(write(config.filePath("settings.json"), QJsonDocument(settings).toJson()));
+
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/download/PriceTable", makeZip({}));
+        struct EnvBase {
+            QByteArray name = QByteArray("MMOAM_TTC_API_BASE");
+            explicit EnvBase(const QByteArray &value) { qputenv(name.constData(), value); }
+            ~EnvBase() { qunsetenv(name.constData()); }
+        } env(server.baseUrl().toUtf8());
+
+        TtcManager mgr(config.path(), state.path());
+        mgr.setEsoRunningChecker([] { return false; });
+        mgr.setIntervalSeconds(900);
+        QVERIFY(!mgr.runOnce());
+        QCOMPARE(server.hits.size(), 1);
+        QVERIFY(mgr.logText().contains("Backing off for 900 s after a failed download."));
+
+        QVERIFY(!mgr.runOnce());
+        QCOMPARE(server.hits.size(), 1);
+        QVERIFY(mgr.logText().contains("Skipping the TTC update while backing off"));
+    }
+
+    void ttcRunOnceLogsRejectedEntryPath() {
+        QTemporaryDir config, state;
+        const QString addon = config.filePath("AddOns");
+        const QString ttcDir = addon + "/TamrielTradeCentre";
+        QVERIFY(makeAddonDir(ttcDir));
+        QJsonObject settings;
+        settings.insert("addonDir", addon);
+        QVERIFY(write(config.filePath("settings.json"), QJsonDocument(settings).toJson()));
+
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        server.routes.insert("/download/PriceTable",
+                             makeZip({{"PriceTableNA.lua", QByteArray("good")},
+                                      {"evil.txt", QByteArray("bad")}}));
+        struct EnvBase {
+            QByteArray name = QByteArray("MMOAM_TTC_API_BASE");
+            explicit EnvBase(const QByteArray &value) { qputenv(name.constData(), value); }
+            ~EnvBase() { qunsetenv(name.constData()); }
+        } env(server.baseUrl().toUtf8());
+
+        TtcManager mgr(config.path(), state.path());
+        mgr.setEsoRunningChecker([] { return false; });
+        QVERIFY(!mgr.runOnce());
+        QVERIFY(mgr.logText().contains("The archive entry is not a TTC price table: evil.txt"));
+        QVERIFY(!QFileInfo::exists(ttcDir + "/evil.txt"));
+        QVERIFY(!QFileInfo::exists(ttcDir + "/PriceTableNA.lua"));
+    }
+
+    void ttcViewSpinBoxTypingDoesNotSwitchSection() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("ttcManager", &ttc);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QQmlProperty::write(window, "section", 6);
+        QCOMPARE(window->property("section").toInt(), 6);
+
+        auto *spin = item(window->contentItem(), "ttcIntervalSpin");
+        QVERIFY(spin);
+        spin->forceActiveFocus();
+        QVERIFY(spin->property("activeFocus").toBool());
+        QTest::keyClick(window, '2');
+        QCOMPARE(window->property("section").toInt(), 6);
+        QVERIFY(spin->property("activeFocus").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
 
     void ttcViewShowsSectionAndControls() {
         QTemporaryDir dir;

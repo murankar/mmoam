@@ -13,6 +13,7 @@ Item {
     // The app and the TTC tests provide ttcManager; QML tests that only
     // exercise other views may load the window without it.
     readonly property var ttc: typeof ttcManager !== "undefined" ? ttcManager : null
+    readonly property bool typing: intervalSpin.activeFocus || autoOffSpin.activeFocus
 
     function modeIndex(mode) {
         if (mode === "whileOpen") return 1
@@ -142,7 +143,7 @@ Item {
                 SpinBox {
                     id: intervalSpin
                     objectName: "ttcIntervalSpin"
-                    from: 1
+                    from: 900
                     to: 86400
                     textFromValue: function (value) { return value + qsTr(" s") }
                     valueFromText: function (text) {

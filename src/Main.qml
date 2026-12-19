@@ -38,6 +38,7 @@ ApplicationWindow {
     readonly property bool typing: addonField.activeFocus || backupField.activeFocus || win.dialogOpen
                                    || (win.section === 0 && browsePage.searchActive)
                                    || (win.section === 1 && installedPage.searchActive)
+                                   || (win.section === 6 && ttc.typing)
                                    || win.capturingKey
     property int section: 0
     property int sidebarIndex: 0

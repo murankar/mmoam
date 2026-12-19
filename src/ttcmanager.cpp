@@ -124,7 +124,7 @@ void TtcManager::loadSettings() {
     }
 
     const int interval = settings.contains(QStringLiteral("ttcIntervalSeconds"))
-                             ? qBound(1, settings.value(QStringLiteral("ttcIntervalSeconds")).toInt(1), 86400) : 1;
+                             ? qBound(900, settings.value(QStringLiteral("ttcIntervalSeconds")).toInt(21600), 86400) : 21600;
     if (m_intervalSeconds != interval) {
         m_intervalSeconds = interval;
         emit intervalSecondsChanged();
@@ -235,7 +235,7 @@ void TtcManager::applyMode(const QString &mode) {
 }
 
 void TtcManager::setIntervalSeconds(int seconds) {
-    const int clamped = qBound(1, seconds, 86400);
+    const int clamped = qBound(900, seconds, 86400);
     if (clamped == m_intervalSeconds)
         return;
     m_intervalSeconds = clamped;
@@ -283,6 +283,20 @@ void TtcManager::setBusy(bool busy) {
         return;
     m_busy = busy;
     emit busyChanged();
+}
+
+void TtcManager::recordDownloadFailure() {
+    if (m_backoffSeconds <= 0)
+        m_backoffSeconds = qMin(m_intervalSeconds, 3600);
+    else
+        m_backoffSeconds = qMin(m_backoffSeconds * 2, 3600);
+    m_nextAttemptMs = QDateTime::currentMSecsSinceEpoch() + static_cast<qint64>(m_backoffSeconds) * 1000;
+    log(QStringLiteral("WARN"), tr("Backing off for %1 s after a failed download.").arg(m_backoffSeconds));
+}
+
+void TtcManager::resetBackoff() {
+    m_backoffSeconds = 0;
+    m_nextAttemptMs = 0;
 }
 
 void TtcManager::setEsoRunningChecker(std::function<bool()> checker) {
@@ -346,7 +360,7 @@ bool TtcManager::extractPriceTables(const QByteArray &zip, QMap<QString, QByteAr
         }
         const QString base = name.section(QLatin1Char('/'), -1);
         if (!allowed.match(base).hasMatch()) {
-            *error = tr("The archive entry is not a TTC price table.");
+            *error = tr("The archive entry is not a TTC price table: %1").arg(name);
             return false;
         }
         QByteArray data;
@@ -402,6 +416,13 @@ QByteArray TtcManager::fetch(const QUrl &url, QString *error) {
 }
 
 bool TtcManager::runOnce() {
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    if (m_nextAttemptMs > 0 && nowMs < m_nextAttemptMs) {
+        const qint64 remainingSeconds = qMax<qint64>(1, (m_nextAttemptMs - nowMs + 999) / 1000);
+        log(QStringLiteral("INFO"),
+            tr("Skipping the TTC update while backing off; next attempt in %1 s.").arg(remainingSeconds));
+        return false;
+    }
     if (m_busy) {
         setStatusMessage(tr("TTC update is already running."));
         return false;
@@ -433,6 +454,18 @@ bool TtcManager::runOnce() {
     const QString envBase = qEnvironmentVariable("MMOAM_TTC_API_BASE");
     const QString targetDir = m_addonDir + "/TamrielTradeCentre";
     for (const QString &endpoint : endpoints) {
+        const QString targetPath = targetDir + QLatin1Char('/')
+                                   + (endpoint == QLatin1String("eu") ? QStringLiteral("PriceTableEU.lua")
+                                                                      : QStringLiteral("PriceTableNA.lua"));
+        const QFileInfo targetInfo(targetPath);
+        if (targetInfo.exists() && targetInfo.lastModified().isValid()) {
+            const qint64 ageMs = targetInfo.lastModified().msecsTo(QDateTime::currentDateTime());
+            if (ageMs < static_cast<qint64>(m_intervalSeconds) * 1000) {
+                log(QStringLiteral("INFO"), tr("Price table for %1 is fresh; skipping the download.")
+                                                .arg(endpoint.toUpper()));
+                continue;
+            }
+        }
         QString base = envBase;
         if (base.isEmpty()) {
             base = endpoint == QLatin1String("eu") ? QStringLiteral("https://eu.tamrieltradecentre.com")
@@ -447,6 +480,7 @@ bool TtcManager::runOnce() {
         if (!fetchError.isEmpty()) {
             lastError = fetchError;
             log(QStringLiteral("ERROR"), fetchError);
+            recordDownloadFailure();
             ok = false;
             continue;
         }
@@ -455,9 +489,11 @@ bool TtcManager::runOnce() {
         if (!extractPriceTables(zip, &files, &extractError)) {
             lastError = extractError;
             log(QStringLiteral("ERROR"), extractError);
+            recordDownloadFailure();
             ok = false;
             continue;
         }
+        bool wroteAll = true;
         for (auto it = files.constBegin(); it != files.constEnd(); ++it) {
             QSaveFile file(targetDir + QLatin1Char('/') + it.key());
             file.setDirectWriteFallback(false);
@@ -466,11 +502,15 @@ bool TtcManager::runOnce() {
                 const QString message = tr("Could not write %1.").arg(it.key());
                 lastError = message;
                 log(QStringLiteral("ERROR"), message);
+                recordDownloadFailure();
                 ok = false;
+                wroteAll = false;
                 break;
             }
             log(QStringLiteral("INFO"), tr("Installed %1.").arg(it.key()));
         }
+        if (wroteAll)
+            resetBackoff();
     }
 
     if (ok) {
