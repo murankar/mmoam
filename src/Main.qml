@@ -413,6 +413,11 @@ ApplicationWindow {
                                 wrapMode: Text.Wrap
                                 text: qsTr("MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0")
                             }
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Version %1").arg(Qt.application.version)
+                                color: theme.colors.muted || theme.foreground
+                            }
                             Button {
                                 text: qsTr("About this app")
                                 focusPolicy: Qt.NoFocus
@@ -439,6 +444,7 @@ ApplicationWindow {
         focus: true
         closePolicy: Popup.NoAutoClose
         title: qsTr("Install dependencies?")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius
         implicitWidth: 560
         background: Rectangle {
@@ -620,6 +626,7 @@ ApplicationWindow {
         focus: true
         closePolicy: Popup.CloseOnEscape
         title: qsTr("Set up MMO Addon Manager")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius
         implicitWidth: 460
         background: Rectangle {
@@ -676,6 +683,7 @@ ApplicationWindow {
         modal: true
         focus: true
         padding: 24
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         background: Rectangle {
             color: theme.background
             border.color: theme.colors.selection
@@ -722,6 +730,7 @@ ApplicationWindow {
         modal: true
         focus: true
         title: qsTr("About MMO Addon Manager")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius
         implicitWidth: 460
         background: Rectangle {
@@ -735,6 +744,12 @@ ApplicationWindow {
             wrapMode: Text.Wrap
             LayoutMirroring.enabled: win.rightToLeft
             text: qsTr("MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0")
+        }
+        Label {
+            objectName: "aboutVersion"
+            LayoutMirroring.enabled: win.rightToLeft
+            text: qsTr("Version %1").arg(Qt.application.version)
+            color: theme.colors.muted || theme.foreground
         }
         footer: RowLayout {
             spacing: 8

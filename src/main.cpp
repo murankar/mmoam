@@ -1,5 +1,6 @@
 // mmoam — one line on what it does.
 
+#include <QByteArray>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -11,6 +12,8 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <iostream>
+
 #include "addonindex.h"
 #include "backupmanager.h"
 #include "backend.h"
@@ -20,10 +23,33 @@
 #include "theme.h"
 #include "translator.h"
 
+namespace {
+// One source of truth: QML reads Qt.application.version and --version prints
+// the same string.
+constexpr const char *kVersion = "0.1.0";
+} // namespace
+
 int main(int argc, char *argv[]) {
+    // These answers need no window. Decide before QGuiApplication's
+    // constructor, which aborts on a machine without a display.
+    for (int i = 1; i < argc; ++i) {
+        const QByteArray argument(argv[i]);
+        if (argument == "--version" || argument == "-v") {
+            std::cout << "mmoam " << kVersion << '\n';
+            return 0;
+        }
+        if (argument == "--help" || argument == "-h") {
+            std::cout << "Usage: mmoam [OPTIONS]\n\n"
+                         "Manage Elder Scrolls Online add-ons.\n\n"
+                         "  --version   Print the version and exit\n"
+                         "  --help      Show this help and exit\n";
+            return 0;
+        }
+    }
+
     QGuiApplication app(argc, argv);
     app.setApplicationName("mmoam");
-    app.setApplicationVersion("0.1.0");
+    app.setApplicationVersion(QString::fromLatin1(kVersion));
 
     // Matches the window to mmoam.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -113,6 +139,14 @@ int main(int argc, char *argv[]) {
         }
         if (qEnvironmentVariableIsSet("OMARCHY_LOOK_DEPENDENCIES"))
             installer.showDependencyPreview();
+        // About and the shortcut overlay can't be reached through --keys
+        // while a search field owns the single-key shortcuts.
+        if (qEnvironmentVariableIsSet("OMARCHY_LOOK_ABOUT"))
+            if (auto *dialog = engine.rootObjects().constFirst()->findChild<QObject *>("aboutDialog"))
+                QMetaObject::invokeMethod(dialog, "open");
+        if (qEnvironmentVariableIsSet("OMARCHY_LOOK_HELP"))
+            if (auto *overlay = engine.rootObjects().constFirst()->findChild<QObject *>("help"))
+                QMetaObject::invokeMethod(overlay, "open");
         if (auto *view = engine.rootObjects().constFirst()->findChild<QObject *>("backupsView")) {
             if (qEnvironmentVariableIsSet("OMARCHY_LOOK_RESTORE"))
                 QMetaObject::invokeMethod(view, "showRestoreDialog");

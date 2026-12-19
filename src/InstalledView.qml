@@ -368,6 +368,7 @@ Item {
         focus: true
         closePolicy: Popup.CloseOnEscape
         title: qsTr("Remove add-on?")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius
         implicitWidth: 460
         background: Rectangle {

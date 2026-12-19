@@ -1,1 +1,10 @@
+# Local dev build and makepkg work files. The recipe keeps makepkg's srcdir
+# in .makepkg/ because the tracked src/ tree is the app's source, not an
+# artifact; the src/ artifact paths are ignored for older recipes.
 /build/
+/.makepkg/
+/pkg/
+/src/build/
+/src/pkg/
+*.pkg.tar.zst
+*.pkg.tar.zst.sig

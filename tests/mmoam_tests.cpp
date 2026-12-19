@@ -480,7 +480,10 @@ class MMOAddonManagerTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Material"); }
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        QCoreApplication::setApplicationVersion("0.1.0");
+    }
 
     void settingsRoundTrip() {
         QTemporaryDir config, home;
@@ -2267,6 +2270,9 @@ private slots:
         QVERIFY(aboutText);
         QCOMPARE(aboutText->property("text").toString(),
                  QString("MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0"));
+        auto *aboutVersion = window->findChild<QObject *>("aboutVersion");
+        QVERIFY(aboutVersion);
+        QCOMPARE(aboutVersion->property("text").toString(), QString("Version 0.1.0"));
 
         // A search field owns the keyboard on Browse, so single-key
         // shortcuts are off until focus moves elsewhere.

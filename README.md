@@ -1,164 +1,201 @@
+<p align="center">
+  <img src="share/mmoam.svg" alt="MMO Addon Manager" width="96">
+</p>
+
 # MMO Addon Manager
 
-![MMO Addon Manager shell](screenshot.png)
+![Browse view with a sample add-on catalog](screenshot.png)
 
-A small, keyboard-first Omarchy app for managing Elder Scrolls Online add-ons.
-It delivers the window shell, settings, first-launch gate, ESO folder
-detection, the searchable mmoui add-on catalog, multi-select installation, and
-an Installed view with update detection, user-initiated updates, backed-up
-removal and a dependency resolver with a confirm/decline dialog, plus a
-Backups view for whole-folder SavedVariables snapshots and their restore.
+A small, keyboard-first Omarchy app for managing **The Elder Scrolls Online**
+add-ons: browse the mmoui catalog, install and update add-ons, resolve their
+dependencies, remove them with a backup, and take snapshots of your
+SavedVariables. Version 0.1.0.
 
 MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0.
 
-## Settings
+v1 is ESO-only. A World of Warcraft profile is planned as the second game, and
+a Tamriel Trade Centre price-table helper is deferred; see [Roadmap](#roadmap).
 
-On first launch a modal gate sends you to Settings: choose the ESO `AddOns`
-folder (both `live` and `liveeu` are supported) and a backup folder, then Save.
-Settings are written atomically to `~/.config/mmoam/settings.json`.
+## Features
 
-Detected Steam/Wine add-on folders are offered as buttons. Steam libraries are
-found under `~/.local/share/Steam`, `~/.steam/steam`, `~/Steam` and the extra
-paths in `steamapps/libraryfolders.vdf`. Selecting one fills the fields; nothing
-is applied without Save. Directory pickers use the XDG desktop portal.
+- Searchable, cached browse view over the public mmoui ESO file and category
+  lists, with multi-select installs, checksum-verified downloads and safe
+  archive extraction.
+- Update detection against mmoui's canonical version, explicit per-add-on and
+  bulk updates, and confirmed removal — both backed up first.
+- Transitive dependency resolution from each archive's manifest after it has
+  been unpacked into staging, with a confirm/decline dialog before anything is
+  moved into AddOns.
+- Recursive SavedVariables snapshots with add-on/file mapping, a pre-restore
+  safety snapshot, rollback on failure, and an explicit "ESO must be closed"
+  check before restoring.
+- Follows Omarchy's light or dark palette, language and window rounding live;
+  Danish is shipped, and Arabic/Hebrew/Persian/Urdu content mirrors.
+- Keyboard-first: every action has a key, `?` shows the overlay, `Q` quits.
 
-## Catalog and installs
+## The views
 
-Browse fetches the public `api.mmoui.com/v3/game/ESO` file list and category
-list without authentication. Results can be searched by name or author,
-filtered by category and by installed state, and several add-ons can be
-selected at once. The catalog is cached under `~/.cache/mmoam/` (`index.json`,
-`categories.json`, `details/<UID>.json`, `downloads/`) and considered stale
-after 24 hours. Refresh uses the button or `Ctrl+R`; a failed refresh keeps the
-cached catalog and shows the error in the window.
+### Browse
 
-Each install downloads `UIDownload` from the add-on's filedetails, verifies its
-MD5 against `UIMD5` (case-insensitively), unpacks into a staging directory
-inside AddOns, validates the expected `UIDir` folders, then renames them into
-place. Existing folders are backed up until the replacement is in place and
-restored if a move fails. Zip entries with `..`, absolute paths, links or
-special files are rejected. Items move through queued → downloading →
-verifying → extracting → staged → done/failed independently, so one failure
-does not stop the others. Nothing is moved into AddOns until dependencies have
-been read from the staged manifests and the user has answered the dialog.
-Add-ons are detected as installed by their `UIDir` folders on startup and
-after each install.
+Searches by name or author, filters by category and installed state, and
+selects several add-ons at once. `Space` toggles the current row, `Return`
+installs the selection, `Ctrl+R` refreshes the catalog. Each download is
+verified against its MD5, unpacked into a staging directory inside AddOns, and
+only moved into place after the dependency dialog is answered.
 
-### Add-on dependencies
+### Installed
 
-mmoui's filedetails do not carry `DependsOn`, so dependencies are read from the
-manifest of each archive *after* MD5 verification and extraction into staging.
-The resolver walks `DependsOn` transitively (matching folder or manifest title
-case-insensitively, honouring `>=` constraints and ignoring
-`OptionalDependsOn`), and missing libraries are staged from the catalog before
-the dialog opens — including dependencies of dependencies. Cycles are cut by a
-visited set. The dialog lists what is already installed, what will be added and
-names that are not in the catalog. "Install with dependencies" moves libraries
-first; "Install without dependencies" still installs the requested add-ons but
-shows a warning, and the Installed view keeps a "Missing dependency" badge
-with an Install dependencies action. Escape cancels everything and removes
-staging; Enter accepts. An install with no missing dependencies proceeds
-without a dialog.
+Lists every folder in AddOns, merging folders that share one catalog `UIDir`.
+"Updates only" narrows the list to releases that differ from mmoui's
+`UIVersion`. `U` updates the selected add-on, `Delete` asks before backing up
+and removing it, `Return` updates all. Missing dependencies get a badge and an
+Install dependencies action.
 
-## Installed add-ons, updates and removal
+### Backups
 
-The Installed view rescans `<AddOnsDir>` on launch, after every install, update
-and removal, and when the catalog refreshes. Each folder is read from its
-`<Folder>.txt` manifest (`.xml` and `.addon` are accepted too); a folder with no
-manifest is still listed as unknown/invalid. A catalog `UIDir` may own several
-folders, so those are shown as one row with a folder list; a folder that matches
-nothing in mmoui is shown as unknown. Search matches title, author and folder,
-and "Updates only" narrows the list to add-ons with a new release.
+![Backups view](backups.png)
 
-mmoui's `UIVersion` is the source's canonical version. The installed
-manifest's `Version` is trimmed and compared first as text, then as
-numeric/alphabetic tokens (`2.0` equals `2.00`), so `2.0 r43` is a different
-release from `2.0`. A difference is reported as "installed → available"; this
-is deliberately conservative: ESO manifests often carry a more verbose local
-version than the catalog, and a difference means a different release, not
-necessarily a downgrade. Nothing is ever updated automatically.
+Lists every dated snapshot under the chosen backup folder, newest first, with a
+type badge, a locale-formatted date and Restore/Delete actions. `B` takes a new
+SavedVariables snapshot, `R` refreshes the list. Restore explains what will be
+replaced and which missing add-ons can be reinstalled before doing anything.
 
-Update and Update all are explicit user actions. They reuse the install
-pipeline (details, MD5, staging, `UIDir` validation, rename into place), but
-before replacing anything they move the old folders to
-`<backupDir>/addons/<timestamp>/<folder>/` and write a `manifest.json` listing
-the UID, folders, kind (`update` or `remove`) and UTC time. Removal asks for
-confirmation first, backs up the same way, then deletes the folders from
-AddOns. If a backup cannot be made, removal is aborted and nothing is deleted.
-SavedVariables in the live SavedVariables folder are left untouched.
+### Settings, About, shortcuts
 
-## Backups and restore
+Settings detects ESO folders under Steam/Wine locations, edits the AddOns,
+backup and server (`live`/`liveeu`) folders, and saves atomically. The About
+view shows the attribution, version and a site link; `A` opens the About
+dialog. `?` opens the shortcut overlay. `--version` prints `mmoam 0.1.0` and
+`--help` prints usage; neither needs a display.
 
-The Backups view lists every dated directory under `<backupDir>/addons` and
-`<backupDir>/savedvars`, newest first, with a type badge, a locale-formatted
-date, the add-ons or file count inside, and Restore and Delete actions. "Back
-up now" (or `B`) takes a snapshot of the whole
-`<ESO server>/SavedVariables` folder — recursively — plus `AddOnSettings.txt`,
-into `<backupDir>/savedvars/<epoch-ms>/`. Its `manifest.json` records the
-server directory, a UTC timestamp, the add-ons whose declared
-`SavedVariables` / `SavedVariablesPerCharacter` variables map to `.lua` files
-in the snapshot, and an `unmappedFiles` list. Nothing is ever overwritten: a
-second snapshot in the same millisecond gets a numeric suffix, and files are
-copied to staging and renamed into place. The work runs on a worker thread,
-so a large SavedVariables folder never blocks the window.
+## Install on Arch / Omarchy
 
-Restoring asks first and spells out which add-ons own the files, which of them
-are missing from AddOns, which missing ones can be reinstalled from mmoui,
-and that the game must be closed. It refuses outright with an in-window error
-while The Elder Scrolls Online is running. Before any file is replaced, the
-current SavedVariables are saved as a new `pre-restore` snapshot, so a restore
-can always be undone. The old folder is moved aside and the new one swapped in
-with a rollback on failure; missing add-ons are then handed to the normal
-install pipeline, including the dependency dialog. An add-on absent from the
-catalog is reported but its files are still restored. Add-on backups from
-updates and removals can be restored too: current versions are backed up
-first, then the saved folders are copied back into AddOns. Delete removes
-only the chosen dated directory and refuses paths outside `<backupDir>`.
+The PKGBUILD builds straight from this checkout — no tarball or AUR package is
+needed:
 
-### Build dependencies
+```sh
+git clone <this repository's URL> mmoam
+cd mmoam
+makepkg -si
+```
 
-Qt 6 Core, Network, Concurrent, Qml, Quick, QuickControls2, DBus and Svg come
-with Omarchy's `qt6-base`, `qt6-declarative` and `qt6-svg` packages. Archive
-handling uses **libarchive** linked directly (`archive.h`, `libarchive.so`).
-`pacman -Qo /usr/bin/bsdtar` shows libarchive is already present on Omarchy
-(it is a dependency of pacman in Arch's base install), so no `unzip`, `7z`,
-`bsdtar` subprocess or Python is needed at run time. HTTPS uses Qt Network.
+`makepkg -f` rebuilds the package in place; `check()` runs the Qt test suite
+offscreen as part of the build. Generated files live in `.makepkg/`, `build/`
+and the final `mmoam-*.pkg.tar.zst`, all gitignored. `makepkg --printsrcinfo`
+prints the generated source info (no `.SRCINFO` is committed).
 
-The look harness can feed fixtures without touching real settings:
-`MMOAM_CONFIG_DIR` overrides the settings directory, `XDG_CACHE_HOME` relocates
-`~/.cache/mmoam` and `MMOAM_API_BASE` replaces the mmoui endpoint (used to
-check the failed-refresh state with an unreachable server).
+If you first tried the app from `~/.local` as described under Development,
+remove that copy after installing the package, or its desktop entry keeps
+shadowing the packaged one:
 
-## Shortcuts
+```sh
+xargs rm < build/install_manifest.txt
+```
 
-| Key | Action |
-| --- | --- |
-| `?` | Show or hide the shortcuts |
-| `Q` | Quit |
-| `Ctrl+,` | Open Settings |
-| `1`–`5` | Switch sections |
-| `Space` | Toggle selection of the current add-on (Browse) |
-| `Return` | Install the selected add-ons (Browse) |
-| `Ctrl+R` | Refresh the catalog (Browse) or rescan installed add-ons (Installed) |
-| `Space` | Toggle selection (Browse) or the updates-only filter (Installed) |
-| `Return` | Install selected (Browse) or update all (Installed) |
-| `Return` | Confirm "Install with dependencies" in the dependency dialog |
-| `Escape` | Cancel the dependency dialog (nothing is installed) |
-| `U` | Update the selected add-on (Installed) |
-| `Delete` | Ask before removing the selected add-on (Installed) |
-| `B` | Back up SavedVariables (Backups) |
-| `R` | Refresh the backup list (Backups) |
-| `A` | About this app |
-| `Escape` | Dismiss a dialog |
+Uninstall with:
+
+```sh
+sudo pacman -R mmoam        # add -ns to also remove unneeded dependencies
+```
 
 ## Development
 
-`bin/build` compiles the app; `bin/test` runs the Qt tests offscreen. The
-tests use temporary config directories, fake homes, a local `QTcpServer` for
-the catalog and downloads, and real zip fixtures written with libarchive. The
-icon is
-`share/mmoam.svg` (an angular Ayleid arch shaped like an M, with an accent
-keystone).
+```sh
+bin/build                  # cmake into build/, then make
+bin/test                   # build + ctest, offscreen
+/usr/lib/qt6/bin/qmllint --unqualified disable src/*.qml
+cmake --install build --prefix ~/.local   # try it in the launcher
+```
+
+The tests use temporary config directories, fake homes, a local `QTcpServer`
+for the catalog and downloads, and real zip fixtures written with libarchive;
+they never touch your ESO files or need network access. The look harness can
+also feed fixtures without touching real settings: `MMOAM_CONFIG_DIR` overrides
+the settings directory, `XDG_CACHE_HOME` relocates `~/.cache/mmoam` and
+`MMOAM_API_BASE` replaces the mmoui endpoint.
+
+Dependencies: Qt 6 (Core, Network, Concurrent, Qml, Quick, QuickControls2,
+DBus, Svg, Wayland), libarchive and CMake, plus a C++ compiler and make from
+`base-devel`. The offscreen tests need a real font, listed as `noto-fonts` in
+`checkdepends`.
+
+## Files and settings
+
+| Location | Contents |
+| --- | --- |
+| `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`) and `setupComplete`. Written atomically; nothing is applied without Save. |
+| `~/.cache/mmoam/` | `index.json`, `categories.json`, `details/<UID>.json` and `downloads/<UID>.zip`; the catalog is considered stale after 24 hours. |
+| `<backupDir>/savedvars/<epoch-ms>/` | `SavedVariables/` (the whole tree), `AddOnSettings.txt` and `manifest.json` with the UTC time, server directory, owning add-ons and unmapped files. |
+| `<backupDir>/addons/<epoch-ms>/` | The backed-up `<folder>/` trees plus `manifest.json` with UID, folders, kind (`update` or `remove`) and UTC time. |
+
+A refresh failure keeps the cached catalog and shows the error in the window.
+A snapshot made immediately before a restore is labelled `pre-restore`, so a
+restore can always be undone. Delete removes only the chosen dated directory
+and refuses paths outside the backup folder.
+
+## Shortcuts
+
+Single-key shortcuts are disabled while a text field or dialog has focus.
+`Escape` dismisses the first-run gate, About, the shortcut overlay and
+confirmation dialogs; in the dependency dialog it cancels the install and
+removes staging.
+
+| Key | Action |
+| --- | --- |
+| `?` | Show or hide the shortcut overlay |
+| `Q` | Quit |
+| `Ctrl+,` | Open Settings |
+| `1` / `2` / `3` / `4` / `5` | Browse / Installed / Backups / Settings / About |
+| `Space` (Browse) | Toggle selection of the current add-on |
+| `Return` (Browse) | Install the selected add-ons |
+| `Ctrl+R` (Browse) | Refresh the catalog |
+| `Space` (Installed) | Toggle the updates-only filter |
+| `Return` (Installed) | Update all add-ons with an update |
+| `U` (Installed) | Update the selected add-on |
+| `Delete` (Installed) | Ask before backing up and removing the selected add-on |
+| `Ctrl+R` (Installed) | Rescan installed add-ons |
+| `B` (Backups) | Back up SavedVariables now |
+| `R` (Backups) | Refresh the backup list |
+| `A` | About this app |
+| `Return` (dependency dialog) | Install with dependencies |
+| `Escape` (dependency dialog) | Cancel; nothing is installed |
+
+## Backups and restore
+
+"Back up now" (`B`) copies the whole `<server>/SavedVariables` folder and
+`AddOnSettings.txt` into a new, never-overwritten dated directory. The
+manifest maps each add-on's declared `SavedVariables` /
+`SavedVariablesPerCharacter` names to files in the snapshot and records files
+that match no add-on. The copy runs on a worker thread.
+
+Restoring asks first: it names the add-ons that own the saved files, which are
+missing, which missing ones can be reinstalled from mmoui, and which cannot.
+**Close The Elder Scrolls Online before restoring** — the app refuses to
+restore while the game is running. Current SavedVariables are saved as a new
+`pre-restore` snapshot before any file is replaced; the old folder is moved
+aside and swapped back in if the restore fails. Missing add-ons are then sent
+through the normal install pipeline, including the dependency dialog. Add-on
+backups from updates and removals restore the same way: current versions are
+backed up before the saved folders are copied back.
+
+## Roadmap
+
+- **Done (M2–M6):** window shell, settings and first-launch gate, catalog
+  browse and install, Installed view with update detection, dependency
+  resolver, SavedVariables and add-on backups with restore, packaging and
+  docs.
+- **World of Warcraft** as a second game profile alongside ESO.
+- **TTC price-table helper** — showing Tamriel Trade Centre prices in the add-on
+  details — is deferred until the game profiles are in place.
+- **Enable/disable add-ons** by editing `AddOnSettings.txt` from the Installed
+  view, instead of only installing and removing folders.
+- **KDE/GNOME theming:** outside Omarchy there is no theme file to follow, so
+  the app uses its dark fallback palette with the `#FFD60A` accent; it does not
+  read KDE or GNOME color schemes.
+- **Other distributions:** apt, dnf, zypper and Nix packages after the Arch
+  recipe is stable.
+
+## Attribution and license
 
 Licensed under Apache-2.0, Copyright 2026 UriX3. Starter files from the
 Omarchy app templates (Omacut, Monologue and the other Omarchy apps) are

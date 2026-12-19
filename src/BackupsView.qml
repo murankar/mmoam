@@ -347,6 +347,7 @@ Item {
         focus: true
         closePolicy: Popup.CloseOnEscape
         title: qsTr("Restore backup?")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius
         implicitWidth: 580
         background: Rectangle {
@@ -505,6 +506,7 @@ Item {
         focus: true
         closePolicy: Popup.CloseOnEscape
         title: qsTr("Delete backup?")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius
         implicitWidth: 420
         background: Rectangle {
