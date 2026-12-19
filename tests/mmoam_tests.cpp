@@ -6780,6 +6780,108 @@ end
         QVERIFY(legacy.manifestPath.endsWith(".xml"));
     }
 
+    void manifestDependsOnSplitsWhitespaceSeparatedNames() {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("RealAddon");
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(write(folder + "/RealAddon.txt",
+                      "## Title: Real Addon\n"
+                      "## Version: 1.0\n"
+                      "## DependsOn: LibAddonMenu-2.0 LibCustomMenu Lib3D LibSets LibMarify "
+                      "CustomCompassPins LibCharacterKnowledge\n"));
+
+        const Manifest parsed = manifest::parse(folder + "/RealAddon.txt", "RealAddon");
+        QVERIFY(parsed.valid);
+        const QStringList expected{QStringLiteral("LibAddonMenu-2.0"), QStringLiteral("LibCustomMenu"),
+                                   QStringLiteral("Lib3D"), QStringLiteral("LibSets"),
+                                   QStringLiteral("LibMarify"), QStringLiteral("CustomCompassPins"),
+                                   QStringLiteral("LibCharacterKnowledge")};
+        QCOMPARE(parsed.dependsOn.size(), 7);
+        QCOMPARE(parsed.dependsOn, expected);
+    }
+
+    void manifestDependsOnSplitsMixedCommaAndWhitespace() {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("MixedAddon");
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(write(folder + "/MixedAddon.txt",
+                      "## Title: Mixed Addon\n"
+                      "## Version: 1.0\n"
+                      "## DependsOn: LibA, LibB>=2  LibC\n"));
+
+        const Manifest parsed = manifest::parse(folder + "/MixedAddon.txt", "MixedAddon");
+        QVERIFY(parsed.valid);
+        const QStringList expected{QStringLiteral("LibA"), QStringLiteral("LibB>=2"), QStringLiteral("LibC")};
+        QCOMPARE(parsed.dependsOn.size(), 3);
+        QCOMPARE(parsed.dependsOn, expected);
+    }
+
+    void manifestDependencyListsDeduplicateCaseInsensitively() {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("DuplicateAddon");
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(write(folder + "/DuplicateAddon.txt",
+                      "## Title: Duplicate Addon\n"
+                      "## Version: 1.0\n"
+                      "## DependsOn: LibA libA, LibB LIBB, liba LibB\n"));
+
+        const Manifest parsed = manifest::parse(folder + "/DuplicateAddon.txt", "DuplicateAddon");
+        QVERIFY(parsed.valid);
+        const QStringList expected{QStringLiteral("LibA"), QStringLiteral("LibB")};
+        QCOMPARE(parsed.dependsOn, expected);
+    }
+
+    void manifestSavedVariablesRemainCommaOnly() {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("VarsAddon");
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(write(folder + "/VarsAddon.txt",
+                      "## Title: Vars Addon\n"
+                      "## Version: 1.0\n"
+                      "## SavedVariables: SV_One Two, SV_Three\n"
+                      "## SavedVariablesPerCharacter: SV_Char One, SV_Char Two\n"));
+
+        const Manifest parsed = manifest::parse(folder + "/VarsAddon.txt", "VarsAddon");
+        QVERIFY(parsed.valid);
+        QCOMPARE(parsed.savedVariables,
+                 (QStringList{QStringLiteral("SV_One Two"), QStringLiteral("SV_Three")}));
+        QCOMPARE(parsed.savedVariablesPerCharacter,
+                 (QStringList{QStringLiteral("SV_Char One"), QStringLiteral("SV_Char Two")}));
+    }
+
+    void installedSpaceSeparatedDependsOnResolvesAllFolders() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        const QStringList dependencies{QStringLiteral("LibAddonMenu-2.0"), QStringLiteral("LibCustomMenu"),
+                                       QStringLiteral("Lib3D"), QStringLiteral("LibSets"),
+                                       QStringLiteral("LibMarify"), QStringLiteral("CustomCompassPins"),
+                                       QStringLiteral("LibCharacterKnowledge")};
+        QJsonArray catalog;
+        catalog.append(catalogEntry("1", "Real Addon", "RealAddon", "1.0"));
+        int uid = 2;
+        for (const QString &dependency : dependencies) {
+            QVERIFY(writeAddonManifest(addon, dependency, dependency, "1.0"));
+            catalog.append(catalogEntry(QString::number(uid++), dependency, dependency, "1.0"));
+        }
+        QVERIFY(writeAddonManifest(addon, "RealAddon", "Real Addon", "1.0",
+                                   "## DependsOn: " + dependencies.join(QLatin1Char(' ')) + "\n"));
+        writeIndexArray(cache.path(), catalog);
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        Installer installer(&index);
+        installer.setAddonDir(addon);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        installed.refresh();
+
+        const QVariantMap row = installedRow(installed, "1");
+        QVERIFY(!row.isEmpty());
+        QCOMPARE(row.value("folders").toStringList(), QStringList{QStringLiteral("RealAddon")});
+        QVERIFY(row.value("missingDependencies").toStringList().isEmpty());
+        QVERIFY(row.value("missingDependencyDetails").toList().isEmpty());
+        QCOMPARE(installed.missingDependenciesCount(), 0);
+    }
+
 };
 
 

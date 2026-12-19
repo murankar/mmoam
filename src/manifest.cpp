@@ -8,11 +8,92 @@
 namespace manifest {
 namespace {
 
+void appendUnique(QStringList &into, const QString &name) {
+    const QString part = name.trimmed();
+    if (!part.isEmpty() && !into.contains(part, Qt::CaseInsensitive))
+        into << part;
+}
+
 QStringList commaList(const QString &value, QStringList &into) {
-    for (QString part : value.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
-        part = part.trimmed();
-        if (!part.isEmpty() && !into.contains(part, Qt::CaseInsensitive))
-            into << part;
+    for (const QString &part : value.split(QLatin1Char(','), Qt::SkipEmptyParts))
+        appendUnique(into, part);
+    return into;
+}
+
+// ESO dependency directives accept commas and/or whitespace between entries.
+// Keep a version constraint (with optional spaces around it) attached to the
+// name it belongs to, and preserve the legacy two-word display name case.
+bool identifierLike(const QString &word) {
+    for (int i = 1; i < word.size(); ++i) {
+        const QChar c = word.at(i);
+        if (c.isUpper() || c.isDigit() || c == QLatin1Char('-') || c == QLatin1Char('_'))
+            return true;
+    }
+    return false;
+}
+
+bool separateWords(const QStringList &words) {
+    if (words.size() != 2)
+        return true;
+    if (words.first().compare(words.last(), Qt::CaseInsensitive) == 0)
+        return true;
+    return identifierLike(words.first()) || identifierLike(words.last());
+}
+
+bool bareOperator(const QString &word) {
+    for (const QChar c : word)
+        if (c != QLatin1Char('<') && c != QLatin1Char('>') && c != QLatin1Char('=')
+            && c != QLatin1Char('~'))
+            return false;
+    return !word.isEmpty();
+}
+
+QStringList dependencyList(const QString &value, QStringList &into) {
+    static const QRegularExpression whitespace(QStringLiteral("\\s+"));
+    static const QRegularExpression constraint(QStringLiteral("[<>=~]"));
+    for (const QString &rawChunk : value.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        const QString chunk = rawChunk.trimmed();
+        if (chunk.isEmpty())
+            continue;
+        const QStringList words = chunk.split(whitespace, Qt::SkipEmptyParts);
+        if (words.isEmpty())
+            continue;
+        int constraintAt = -1;
+        int operatorInWord = -1;
+        for (int i = 0; i < words.size(); ++i) {
+            const int at = words.at(i).indexOf(constraint);
+            if (at >= 0) {
+                constraintAt = i;
+                operatorInWord = at;
+                break;
+            }
+        }
+        if (constraintAt < 0) {
+            if (!separateWords(words)) {
+                appendUnique(into, words.join(QLatin1Char(' ')));
+            } else {
+                for (const QString &word : words)
+                    appendUnique(into, word);
+            }
+            continue;
+        }
+        QStringList entries;
+        if (operatorInWord == 0) {
+            int end = constraintAt;
+            if (bareOperator(words.at(constraintAt)) && constraintAt + 1 < words.size())
+                ++end;
+            entries << words.mid(0, end + 1).join(QLatin1Char(' '));
+            for (int i = end + 1; i < words.size(); ++i)
+                entries << words.at(i);
+        } else {
+            for (int i = 0; i < constraintAt; ++i)
+                entries << words.at(i);
+            entries << words.at(constraintAt);
+            for (int i = constraintAt + 1; i < words.size(); ++i)
+                entries << words.at(i);
+        }
+        for (const QString &entry : entries)
+            appendUnique(into, entry);
     }
     return into;
 }
@@ -95,10 +176,10 @@ Manifest parse(const QString &path, const QString &folder) {
             result.isLibrary = lower == QStringLiteral("true") || lower == QStringLiteral("1");
             result.valid = true;
         } else if (key.compare(QStringLiteral("DependsOn"), Qt::CaseInsensitive) == 0) {
-            commaList(value, result.dependsOn);
+            dependencyList(value, result.dependsOn);
             result.valid = true;
         } else if (key.compare(QStringLiteral("OptionalDependsOn"), Qt::CaseInsensitive) == 0) {
-            commaList(value, result.optionalDependsOn);
+            dependencyList(value, result.optionalDependsOn);
             result.valid = true;
         } else if (key.compare(QStringLiteral("SavedVariables"), Qt::CaseInsensitive) == 0) {
             commaList(value, result.savedVariables);
@@ -107,13 +188,13 @@ Manifest parse(const QString &path, const QString &folder) {
             commaList(value, result.savedVariablesPerCharacter);
             result.valid = true;
         } else if (key.compare(QStringLiteral("LoadBefore"), Qt::CaseInsensitive) == 0) {
-            commaList(value, result.loadBefore);
+            dependencyList(value, result.loadBefore);
             result.valid = true;
         } else if (key.compare(QStringLiteral("LoadAfter"), Qt::CaseInsensitive) == 0) {
-            commaList(value, result.loadAfter);
+            dependencyList(value, result.loadAfter);
             result.valid = true;
         } else if (key.compare(QStringLiteral("LoadDependency"), Qt::CaseInsensitive) == 0) {
-            commaList(value, result.loadDependency);
+            dependencyList(value, result.loadDependency);
             result.valid = true;
         } else if (key.compare(QStringLiteral("Description"), Qt::CaseInsensitive) == 0) {
             setFirst(result.description, value);
