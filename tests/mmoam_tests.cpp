@@ -6419,6 +6419,98 @@ end
         QCOMPARE(record.value("folders").toArray().first().toString(), QString("LibAddonMenu-2.0"));
     }
 
+    void dependencyDialogLayoutFitsAndHasScrollBar() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(makeAddonDir(addon));
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        installed.setBackupDir(backups);
+        installed.setAddonDir(addon);
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        installer.showDependencyPreview();
+        auto *dialog = window->findChild<QObject *>("dependencyDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+
+        auto *panel = qobject_cast<QQuickItem *>(dialog->property("background").value<QObject *>());
+        QVERIFY(panel);
+        const QPointF panelTopLeft = panel->mapToScene(QPointF(0, 0));
+        const QPointF panelBottomRight = panel->mapToScene(QPointF(panel->width(), panel->height()));
+        QVERIFY(panelTopLeft.x() >= -1);
+        QVERIFY(panelTopLeft.y() >= -1);
+        QVERIFY(panelBottomRight.x() <= window->width() + 1);
+        QVERIFY(panelBottomRight.y() <= window->height() + 1);
+
+        const QStringList buttonNames = {"dependencyCancelButton", "dependencyDeclineButton",
+                                         "dependencyConfirmButton"};
+        for (const QString &name : buttonNames) {
+            auto *button = window->findChild<QQuickItem *>(name);
+            QVERIFY2(button, qPrintable(name));
+            QVERIFY2(button->isVisible(), qPrintable(name));
+            const QPointF topLeft = button->mapToScene(QPointF(0, 0));
+            const QPointF bottomRight = button->mapToScene(QPointF(button->width(), 0));
+            QVERIFY2(bottomRight.x() <= window->width() + 1,
+                     qPrintable(QString("%1 overflows the window: %2 > %3")
+                                    .arg(name).arg(bottomRight.x()).arg(window->width())));
+            QVERIFY2(topLeft.x() >= panelTopLeft.x() - 1, qPrintable(name));
+            QVERIFY2(bottomRight.x() <= panelBottomRight.x() + 1,
+                     qPrintable(QString("%1 overflows the dialog: %2 > %3")
+                                    .arg(name).arg(bottomRight.x()).arg(panelBottomRight.x())));
+        }
+
+        auto *scrollBar = window->findChild<QQuickItem *>("dependencyScrollBar");
+        QVERIFY(scrollBar);
+        const QPointF scrollTopLeft = scrollBar->mapToScene(QPointF(0, 0));
+        const QPointF scrollBottomRight = scrollBar->mapToScene(QPointF(scrollBar->width(), scrollBar->height()));
+        QVERIFY(scrollTopLeft.x() >= panelTopLeft.x() - 1);
+        QVERIFY(scrollTopLeft.y() >= panelTopLeft.y() - 1);
+        QVERIFY(scrollBottomRight.x() <= panelBottomRight.x() + 1);
+        QVERIFY(scrollBottomRight.y() <= panelBottomRight.y() + 1);
+
+        installer.cancelConfirmation();
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
 };
 
 

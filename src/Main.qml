@@ -773,7 +773,7 @@ ApplicationWindow {
         title: qsTr("Install dependencies?")
         Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius
-        implicitWidth: 560
+        implicitWidth: 600
         background: Rectangle {
             color: theme.background
             border.color: theme.colors.selection
@@ -791,11 +791,16 @@ ApplicationWindow {
 
         Flickable {
             id: dependencyArea
+            objectName: "dependencyArea"
             implicitWidth: 500
             implicitHeight: Math.min(360, dependencyColumn.implicitHeight + 8)
             clip: true
             contentWidth: width
             contentHeight: dependencyColumn.implicitHeight
+            ScrollBar.vertical: ScrollBar {
+                objectName: "dependencyScrollBar"
+                policy: ScrollBar.AsNeeded
+            }
             Keys.onEscapePressed: installer.cancelConfirmation()
             Keys.onReturnPressed: installer.confirmWithDependencies()
             Keys.onEnterPressed: installer.confirmWithDependencies()
@@ -896,26 +901,53 @@ ApplicationWindow {
 
         footer: RowLayout {
             spacing: 8
+            Layout.minimumWidth: 0
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
             Button {
+                id: dependencyCancelButton
                 objectName: "dependencyCancelButton"
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: 120
                 text: qsTr("Cancel")
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
                 onClicked: installer.cancelConfirmation()
+                contentItem: Label {
+                    text: dependencyCancelButton.text
+                    font: dependencyCancelButton.font
+                    color: theme.foreground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                }
             }
-            Item { Layout.fillWidth: true }
+            Item { Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 0 }
             Button {
+                id: dependencyDeclineButton
                 objectName: "dependencyDeclineButton"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: 240
                 text: qsTr("Install without dependencies")
                 focusPolicy: Qt.NoFocus
                 Material.roundedScale: theme.radius
                 onClicked: installer.confirmWithoutDependencies()
+                contentItem: Label {
+                    text: dependencyDeclineButton.text
+                    font: dependencyDeclineButton.font
+                    color: theme.foreground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                }
             }
             Button {
                 id: dependencyConfirmButton
                 objectName: "dependencyConfirmButton"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.maximumWidth: 240
                 text: qsTr("Install with dependencies")
                 highlighted: true
                 focusPolicy: Qt.NoFocus
@@ -928,6 +960,7 @@ ApplicationWindow {
                     color: theme.accentForeground
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
                 }
             }
         }
