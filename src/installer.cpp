@@ -1,6 +1,7 @@
 #include "installer.h"
 
 #include "addonindex.h"
+#include "backup.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -138,6 +139,14 @@ void Installer::setAddonDir(const QString &dir) {
     rescan();
 }
 
+void Installer::setBackupDir(const QString &dir) {
+    const QString clean = QDir::cleanPath(dir);
+    if (m_backupDir == clean)
+        return;
+    m_backupDir = clean;
+    emit backupDirChanged();
+}
+
 void Installer::rescan() {
     if (!m_index)
         return;
@@ -176,7 +185,7 @@ void Installer::setItemState(int index, const QString &state, const QString &ite
     updateItems();
 }
 
-void Installer::install(const QVariantList &uids) {
+void Installer::begin(const QVariantList &uids, bool updateMode) {
     if (m_running) {
         setError(tr("An install is already running."));
         return;
@@ -185,7 +194,12 @@ void Installer::install(const QVariantList &uids) {
         setError(tr("Choose add-ons and set your add-on folder first."));
         return;
     }
+    if (updateMode && m_backupDir.isEmpty()) {
+        setError(tr("Set your backup folder in Settings before updating add-ons."));
+        return;
+    }
     setError(QString());
+    m_updateMode = updateMode;
     m_items.clear();
     for (const QVariant &value : uids) {
         const QString uid = value.toString();
@@ -206,6 +220,14 @@ void Installer::install(const QVariantList &uids) {
     // The window can close now: the app must stay alive until this finishes.
     m_jobLock = std::make_unique<QEventLoopLocker>();
     next();
+}
+
+void Installer::install(const QVariantList &uids) {
+    begin(uids, false);
+}
+
+void Installer::update(const QVariantList &uids) {
+    begin(uids, true);
 }
 
 void Installer::next() {
@@ -343,6 +365,14 @@ bool Installer::moveIntoPlace(const QString &uid, const QStringList &dirs, QStri
         return false;
     }
 
+    // An update keeps every replaced folder under the shared backup layout;
+    // a plain install only needs a temporary copy until the move succeeds.
+    const QString stamp = m_updateMode ? backup::stampDir(m_backupDir) : QString();
+    if (m_updateMode && !QDir().mkpath(stamp)) {
+        *error = tr("Could not create the backup folder.");
+        return false;
+    }
+
     // Each old folder is kept until its replacement is in place; a failure
     // restores every old folder and removes every new one.
     QList<QPair<QString, QString>> backups; // target, backup
@@ -354,19 +384,23 @@ bool Installer::moveIntoPlace(const QString &uid, const QStringList &dirs, QStri
             removeTree(it->first);
             QFile::rename(it->second, it->first);
         }
+        if (!stamp.isEmpty())
+            QDir(stamp).removeRecursively();
     };
 
     for (const auto &move : moves) {
         const QString name = QFileInfo(move.first).fileName();
         if (QFileInfo::exists(move.second)) {
-            const QString backup = m_addonDir + "/.mmoam-old-" + uid + QLatin1Char('-') + name + QLatin1Char('-')
-                                   + QString::number(QDateTime::currentMSecsSinceEpoch());
-            if (!QFile::rename(move.second, backup)) {
+            const QString old = m_updateMode
+                                    ? stamp + QLatin1Char('/') + name
+                                    : m_addonDir + QStringLiteral("/.mmoam-old-") + uid + QLatin1Char('-') + name
+                                          + QLatin1Char('-') + QString::number(QDateTime::currentMSecsSinceEpoch());
+            if (!QFile::rename(move.second, old)) {
                 rollback();
                 *error = tr("Could not replace the existing add-on folder.");
                 return false;
             }
-            backups << qMakePair(move.second, backup);
+            backups << qMakePair(move.second, old);
         }
         if (!QFile::rename(move.first, move.second)) {
             if (!backups.isEmpty() && backups.last().first == move.second)
@@ -377,8 +411,20 @@ bool Installer::moveIntoPlace(const QString &uid, const QStringList &dirs, QStri
         }
         placed << move.second;
     }
-    for (const auto &backup : backups)
-        removeTree(backup.second);
+    if (m_updateMode) {
+        QStringList backed;
+        for (const auto &entry : backups)
+            backed << QFileInfo(entry.second).fileName();
+        QString manifestError;
+        if (!backed.isEmpty() && !backup::writeManifest(stamp, uid, backed, QStringLiteral("update"), &manifestError)) {
+            rollback();
+            *error = tr("Could not write the backup manifest.");
+            return false;
+        }
+    } else {
+        for (const auto &entry : backups)
+            removeTree(entry.second);
+    }
     return true;
 }
 

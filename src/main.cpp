@@ -4,6 +4,7 @@
 #include <QIcon>
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
+#include <QQmlProperty>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -13,6 +14,7 @@
 #include "addonindex.h"
 #include "backend.h"
 #include "installer.h"
+#include "installedmodel.h"
 #include "portalfilepicker.h"
 #include "theme.h"
 #include "translator.h"
@@ -39,11 +41,25 @@ int main(int argc, char *argv[]) {
     Backend backend;
     AddonIndex addonIndex;
     Installer installer(&addonIndex);
+    InstalledModel installed(&addonIndex, &installer);
     // Add-ons are installed into the folder kept in settings; connect before
     // the window opens so startup detection and later saves agree.
     installer.setAddonDir(backend.addonDir());
-    QObject::connect(&backend, &Backend::addonDirChanged, &installer,
-                     [&] { installer.setAddonDir(backend.addonDir()); });
+    installer.setBackupDir(backend.backupDir());
+    installed.setBackupDir(backend.backupDir());
+    installed.setAddonDir(backend.addonDir());
+    QObject::connect(&backend, &Backend::addonDirChanged, &installer, [&] {
+        installer.setAddonDir(backend.addonDir());
+        installed.setAddonDir(backend.addonDir());
+    });
+    QObject::connect(&backend, &Backend::backupDirChanged, &installer, [&] {
+        installer.setBackupDir(backend.backupDir());
+        installed.setBackupDir(backend.backupDir());
+    });
+    // A catalog refresh changes the available versions. No update is ever
+    // started from this callback; installs and updates trigger their own
+    // rescan inside InstalledModel.
+    QObject::connect(&addonIndex, &AddonIndex::refreshed, &installed, [&] { installed.refresh(); });
     // Directory picks go through the XDG portal, never Qt's own dialog.
     PortalFilePicker picker;
     backend.setFilePicker(&picker);
@@ -55,6 +71,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("addonIndex", &addonIndex);
     engine.rootContext()->setContextProperty("installer", &installer);
+    engine.rootContext()->setContextProperty("installedModel", &installed);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -70,6 +87,14 @@ int main(int argc, char *argv[]) {
         const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
         if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()); window && size.size() == 2)
             window->resize(size[0].toInt(), size[1].toInt());
+        // The harness sets these to inspect a section whose text field would
+        // otherwise own the single-key shortcuts. They are inert in normal use.
+        if (const QString section = qEnvironmentVariable("OMARCHY_LOOK_SECTION"); !section.isEmpty())
+            QQmlProperty::write(engine.rootObjects().constFirst(), "section", section.toInt());
+        if (qEnvironmentVariableIsSet("OMARCHY_LOOK_CONFIRM")) {
+            if (auto *view = engine.rootObjects().constFirst()->findChild<QObject *>("installedView"))
+                QMetaObject::invokeMethod(view, "showConfirmDialog");
+        }
         const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
         for (int i = 0; i < keys.size(); ++i) {
             QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {

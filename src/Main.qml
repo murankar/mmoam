@@ -19,7 +19,9 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property bool typing: addonField.activeFocus || backupField.activeFocus || (win.section === 0 && browsePage.searchActive)
+    readonly property bool typing: addonField.activeFocus || backupField.activeFocus
+                                   || (win.section === 0 && browsePage.searchActive)
+                                   || (win.section === 1 && (installedPage.searchActive || installedPage.dialogOpen))
     property int section: 0
     property bool firstRunDismissed: false
 
@@ -31,7 +33,11 @@ ApplicationWindow {
     Component.onCompleted: if (!backend.setupComplete) firstRun.open()
     onSectionChanged: {
         if (win.section === 0) browsePage.focusSearch()
-        else browsePage.releaseFocus()
+        else if (win.section === 1) installedPage.focusSearch()
+        else {
+            browsePage.releaseFocus()
+            installedPage.releaseFocus()
+        }
     }
     Connections {
         target: backend
@@ -52,8 +58,12 @@ ApplicationWindow {
     Shortcut { sequence: "5"; enabled: !win.typing; onActivated: win.section = 4 }
     Shortcut { sequence: "A"; enabled: !win.typing; onActivated: aboutDialog.open() }
     Shortcut { sequence: "Space"; enabled: win.section === 0 && !win.typing; onActivated: browsePage.toggleCurrent() }
+    Shortcut { sequence: "Space"; enabled: win.section === 1 && !win.typing; onActivated: installedPage.toggleUpdatesOnly() }
     Shortcut { sequence: "Return"; enabled: win.section === 0 && !win.typing && browsePage.selectedCount > 0; onActivated: browsePage.installSelected() }
-    Shortcut { sequence: "Ctrl+R"; enabled: win.section === 0; onActivated: browsePage.refresh() }
+    Shortcut { sequence: "Return"; enabled: win.section === 1 && !win.typing; onActivated: installedPage.updateAll() }
+    Shortcut { sequence: "Ctrl+R"; enabled: win.section === 0 || win.section === 1; onActivated: win.section === 1 ? installedPage.refresh() : browsePage.refresh() }
+    Shortcut { sequence: "U"; enabled: win.section === 1 && !win.typing && !installer.running; onActivated: installedPage.updateCurrent() }
+    Shortcut { sequence: "Delete"; enabled: win.section === 1 && !win.typing && !installer.running; onActivated: installedPage.confirmRemoval() }
     Shortcut {
         sequence: "Escape"
         enabled: !win.typing
@@ -182,25 +192,23 @@ ApplicationWindow {
                         }
                     }
 
-                    // Installed.
+                    // Installed: what lives in AddOns, its updates and removal.
                     Item {
-                        ColumnLayout {
+                        id: installedPage
+                        property alias searchActive: installed.searchActive
+                        property alias dialogOpen: installed.dialogOpen
+                        function focusSearch() { installed.focusSearch() }
+                        function releaseFocus() { installed.releaseFocus() }
+                        function refresh() { installed.refresh() }
+                        function updateCurrent() { installed.updateCurrent() }
+                        function updateAll() { installed.updateAll() }
+                        function toggleUpdatesOnly() { installed.toggleUpdatesOnly() }
+                        function confirmRemoval() { installed.confirmRemoval() }
+
+                        InstalledView {
+                            id: installed
                             anchors.fill: parent
-                            anchors.margins: 32
-                            spacing: 12
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("Installed add-ons")
-                                font.pixelSize: 28
-                                elide: Text.ElideRight
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("Installed add-ons appear here. Coming in the next milestone.")
-                                wrapMode: Text.Wrap
-                                color: theme.colors.muted || theme.foreground
-                            }
-                            Item { Layout.fillHeight: true }
+                            onOpenSettingsRequested: win.section = 3
                         }
                     }
 
@@ -479,8 +487,10 @@ ApplicationWindow {
             Repeater {
                 model: [
                     { keys: "1–5", action: qsTr("Switch sections") },
-                    { keys: "Space", action: qsTr("Toggle the selected add-on") },
-                    { keys: "Return", action: qsTr("Install selected add-ons") },
+                    { keys: "Space", action: qsTr("Toggle selection or the updates filter") },
+                    { keys: "Return", action: qsTr("Install or update all add-ons") },
+                    { keys: "U", action: qsTr("Update the selected add-on") },
+                    { keys: "Delete", action: qsTr("Remove the selected add-on") },
                     { keys: "Ctrl+R", action: qsTr("Refresh the catalog") },
                     { keys: "Ctrl+,", action: qsTr("Open Settings") },
                     { keys: "A", action: qsTr("About this app") },

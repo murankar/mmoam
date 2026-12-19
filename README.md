@@ -3,9 +3,10 @@
 ![MMO Addon Manager shell](screenshot.png)
 
 A small, keyboard-first Omarchy app for managing Elder Scrolls Online add-ons.
-Milestone 2 delivers the window shell, settings, first-launch gate, ESO folder
-detection, the searchable mmoui add-on catalog and multi-select installation.
-Installed and Backups views are placeholders for later milestones.
+It delivers the window shell, settings, first-launch gate, ESO folder
+detection, the searchable mmoui add-on catalog, multi-select installation, and
+an Installed view with update detection, user-initiated updates and backed-up
+removal. Backups are not yet browsable in the app.
 
 MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0.
 
@@ -40,6 +41,33 @@ verifying → extracting → done/failed independently, so one failure does not
 stop the others. Add-ons are detected as installed by their `UIDir` folders on
 startup and after each install.
 
+## Installed add-ons, updates and removal
+
+The Installed view rescans `<AddOnsDir>` on launch, after every install, update
+and removal, and when the catalog refreshes. Each folder is read from its
+`<Folder>.txt` manifest (`.xml` and `.addon` are accepted too); a folder with no
+manifest is still listed as unknown/invalid. A catalog `UIDir` may own several
+folders, so those are shown as one row with a folder list; a folder that matches
+nothing in mmoui is shown as unknown. Search matches title, author and folder,
+and "Updates only" narrows the list to add-ons with a new release.
+
+mmoui's `UIVersion` is the source's canonical version. The installed
+manifest's `Version` is trimmed and compared first as text, then as
+numeric/alphabetic tokens (`2.0` equals `2.00`), so `2.0 r43` is a different
+release from `2.0`. A difference is reported as "installed → available"; this
+is deliberately conservative: ESO manifests often carry a more verbose local
+version than the catalog, and a difference means a different release, not
+necessarily a downgrade. Nothing is ever updated automatically.
+
+Update and Update all are explicit user actions. They reuse the install
+pipeline (details, MD5, staging, `UIDir` validation, rename into place), but
+before replacing anything they move the old folders to
+`<backupDir>/addons/<timestamp>/<folder>/` and write a `manifest.json` listing
+the UID, folders, kind (`update` or `remove`) and UTC time. Removal asks for
+confirmation first, backs up the same way, then deletes the folders from
+AddOns. If a backup cannot be made, removal is aborted and nothing is deleted.
+SavedVariables in the live SavedVariables folder are left untouched.
+
 ### Dependencies
 
 Qt 6 Core, Network, Concurrent, Qml, Quick, QuickControls2, DBus and Svg come
@@ -64,7 +92,11 @@ check the failed-refresh state with an unreachable server).
 | `1`–`5` | Switch sections |
 | `Space` | Toggle selection of the current add-on (Browse) |
 | `Return` | Install the selected add-ons (Browse) |
-| `Ctrl+R` | Refresh the add-on catalog (Browse) |
+| `Ctrl+R` | Refresh the catalog (Browse) or rescan installed add-ons (Installed) |
+| `Space` | Toggle selection (Browse) or the updates-only filter (Installed) |
+| `Return` | Install selected (Browse) or update all (Installed) |
+| `U` | Update the selected add-on (Installed) |
+| `Delete` | Ask before removing the selected add-on (Installed) |
 | `A` | About this app |
 | `Escape` | Dismiss a dialog |
 

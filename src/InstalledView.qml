@@ -1,0 +1,389 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// What is on disk in AddOns, joined with the catalog. Search, update and
+// removal are user actions only; all state lives in C++.
+Item {
+    id: installed
+    objectName: "installedView"
+
+    readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
+    property alias searchActive: searchField.activeFocus
+    property bool updatesOnly: false
+    readonly property bool dialogOpen: confirmRemove.opened
+    // Reading addons makes the binding follow the model's change signal.
+    readonly property var rows: {
+        const snapshot = installedModel.addons
+        return installedModel.search(searchField.text, updatesOnly)
+    }
+
+    signal openSettingsRequested()
+
+    function focusSearch() { searchField.forceActiveFocus() }
+    function releaseFocus() { searchField.focus = false }
+    function refresh() { installedModel.refresh() }
+    function toggleUpdatesOnly() { updatesOnly = !updatesOnly }
+    function updateAll() {
+        if (!installer.running)
+            installedModel.updateAll()
+    }
+
+    function currentKey() {
+        if (list.currentIndex >= 0 && list.currentIndex < rows.length)
+            return rows[list.currentIndex].key
+        return rows.length > 0 ? rows[0].key : ""
+    }
+
+    function titleFor(key) {
+        for (let i = 0; i < rows.length; ++i)
+            if (rows[i].key === key)
+                return rows[i].title
+        return key
+    }
+
+    function updateCurrent() {
+        const key = currentKey()
+        if (key !== "" && !installer.running)
+            installedModel.update(key)
+    }
+
+    function showConfirmDialog() { confirmRemoval(currentKey()) }
+
+    function confirmRemoval(key) {
+        if (key === undefined)
+            key = currentKey()
+        if (key === "" || installer.running)
+            return
+        confirmRemove.removeKey = key
+        confirmRemove.removeTitle = installed.titleFor(key)
+        list.currentIndex = -1
+        for (let i = 0; i < rows.length; ++i)
+            if (rows[i].key === key)
+                list.currentIndex = i
+        confirmRemove.open()
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 24
+        spacing: 10
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            Label {
+                text: qsTr("Installed add-ons")
+                font.pixelSize: 26
+                font.bold: true
+                elide: Text.ElideRight
+            }
+            Item { Layout.fillWidth: true }
+            Label {
+                objectName: "installedSummary"
+                text: qsTr("%1 installed · %2 updates").arg(installedModel.count).arg(installedModel.updatesAvailable)
+                color: theme.colors.muted || theme.foreground
+                elide: Text.ElideRight
+            }
+            Button {
+                id: refreshButton
+                objectName: "refreshInstalledButton"
+                text: qsTr("Refresh")
+                enabled: !installer.running
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: installed.refresh()
+            }
+        }
+
+        // Setup warning: Installed explains what to do instead of failing.
+        Rectangle {
+            Layout.fillWidth: true
+            visible: !backend.setupComplete
+            color: theme.colors.selection || theme.background
+            radius: Math.min(4, theme.radius)
+            implicitHeight: setupRow.implicitHeight + 20
+            RowLayout {
+                id: setupRow
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 12
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Set your add-on folder in Settings before installing add-ons.")
+                    wrapMode: Text.Wrap
+                    color: theme.foreground
+                }
+                Button {
+                    text: qsTr("Open Settings")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: installed.openSettingsRequested()
+                }
+            }
+        }
+
+        Label {
+            objectName: "installedStatus"
+            Layout.fillWidth: true
+            visible: installedModel.statusMessage !== ""
+            text: installedModel.statusMessage
+            wrapMode: Text.Wrap
+            color: theme.accent
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            TextField {
+                id: searchField
+                objectName: "installedSearch"
+                Layout.fillWidth: true
+                placeholderText: qsTr("Search installed add-ons")
+                selectByMouse: true
+                Material.roundedScale: theme.radius
+            }
+            CheckBox {
+                id: updatesOnlyBox
+                objectName: "updatesOnlyBox"
+                text: qsTr("Updates only")
+                checked: installed.updatesOnly
+                onToggled: installed.updatesOnly = checked
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+            }
+            Button {
+                id: updateAllButton
+                objectName: "updateAllButton"
+                text: qsTr("Update all (%1)").arg(installedModel.updatesAvailable)
+                enabled: installedModel.updatesAvailable > 0 && !installer.running && backend.setupComplete
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: installed.updateAll()
+                contentItem: Label {
+                    text: updateAllButton.text
+                    font: updateAllButton.font
+                    color: updateAllButton.enabled ? theme.accent : theme.colors.muted || theme.foreground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: installer.running
+            spacing: 12
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Installing %1 of %2: %3").arg(installer.completed + 1).arg(installer.total).arg(installer.currentName)
+                elide: Text.ElideMiddle
+            }
+            ProgressBar {
+                Layout.preferredWidth: 180
+                value: installer.total > 0 ? installer.completed / installer.total : 0
+                Material.roundedScale: theme.radius
+            }
+        }
+
+        ListView {
+            id: list
+            objectName: "installedList"
+            Layout.fillWidth: true
+            Layout.fillHeight: installed.rows.length > 0
+            clip: true
+            model: installed.rows
+            spacing: 2
+            currentIndex: -1
+            delegate: Item {
+                id: row
+                required property var modelData
+                required property int index
+                width: ListView.view.width
+                height: 92
+
+                MouseArea {
+                    anchors.fill: parent
+                    preventStealing: true
+                    onClicked: list.currentIndex = row.index
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    color: ListView.isCurrentItem ? theme.colors.selection || theme.background : "transparent"
+                    radius: Math.min(4, theme.radius)
+                }
+
+                ColumnLayout {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    anchors.right: versionLabel.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 3
+                    Label {
+                        Layout.fillWidth: true
+                        text: row.modelData.title
+                        font.bold: true
+                        elide: Text.ElideRight
+                        color: theme.foreground
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: row.modelData.author + "  ·  " + row.modelData.folder
+                              + (row.modelData.folders.length > 1 ? "  ·  +" + (row.modelData.folders.length - 1) : "")
+                        elide: Text.ElideMiddle
+                        color: theme.colors.light_foreground || theme.foreground
+                        font.pixelSize: 12
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Label {
+                            visible: row.modelData.isLibrary
+                            text: qsTr("Library")
+                            color: theme.accent
+                            font.pixelSize: 12
+                        }
+                        Label {
+                            visible: row.modelData.unknown
+                            text: qsTr("Unknown")
+                            color: theme.colors.muted || theme.foreground
+                            font.pixelSize: 12
+                        }
+                        Label {
+                            visible: row.modelData.invalid
+                            text: qsTr("Invalid manifest")
+                            color: theme.colors.red || theme.foreground
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+
+                Label {
+                    id: versionLabel
+                    objectName: "versionLabel"
+                    anchors.right: updateButton.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignRight
+                    text: row.modelData.updateAvailable
+                          ? row.modelData.installedVersion + " → " + row.modelData.availableVersion
+                          : (row.modelData.installedVersion !== ""
+                             ? "v" + row.modelData.installedVersion : qsTr("Unknown version"))
+                    color: row.modelData.updateAvailable ? theme.accent : theme.colors.light_foreground || theme.foreground
+                    font.bold: row.modelData.updateAvailable
+                    elide: Text.ElideRight
+                }
+                Button {
+                    id: updateButton
+                    objectName: "updateButton"
+                    anchors.right: removeButton.left
+                    anchors.rightMargin: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: row.modelData.updateAvailable
+                    enabled: !installer.running
+                    text: qsTr("Update")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: installedModel.update(row.modelData.key)
+                    contentItem: Label {
+                        text: updateButton.text
+                        font: updateButton.font
+                        color: theme.accent
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+                Button {
+                    id: removeButton
+                    objectName: "removeButton"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    enabled: !installer.running
+                    text: qsTr("Remove")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: installed.confirmRemoval(row.modelData.key)
+                }
+            }
+        }
+
+        Label {
+            Layout.fillWidth: true
+            Layout.fillHeight: installed.rows.length === 0 && backend.setupComplete
+            visible: installed.rows.length === 0 && backend.setupComplete
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            text: installedModel.count === 0 ? qsTr("No add-ons installed — browse the catalog") : qsTr("No add-ons match your search.")
+            color: theme.colors.muted || theme.foreground
+            wrapMode: Text.Wrap
+        }
+    }
+
+    // A themed confirmation: folders are backed up before they are removed,
+    // and SavedVariables stay where they are for M5.
+    Dialog {
+        id: confirmRemove
+        objectName: "confirmRemoveDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("Remove add-on?")
+        Material.roundedScale: theme.radius
+        implicitWidth: 460
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        property string removeKey: ""
+        property string removeTitle: ""
+
+        onAccepted: if (removeKey !== "") installedModel.remove(removeKey)
+
+        Label {
+            objectName: "confirmRemoveMessage"
+            width: 400
+            wrapMode: Text.Wrap
+            LayoutMirroring.enabled: installed.rightToLeft
+            text: qsTr("Back up and remove %1? The add-on folders are copied into the backup folder first, then removed from AddOns. SavedVariables are left untouched.").arg(confirmRemove.removeTitle)
+        }
+        footer: RowLayout {
+            spacing: 8
+            LayoutMirroring.enabled: installed.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Item { Layout.fillWidth: true }
+            Button {
+                text: qsTr("Cancel")
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: confirmRemove.close()
+            }
+            Button {
+                id: confirmButton
+                objectName: "confirmRemoveButton"
+                text: qsTr("Remove")
+                highlighted: true
+                focusPolicy: Qt.NoFocus
+                Material.roundedScale: theme.radius
+                onClicked: confirmRemove.accept()
+                // A popup does not inherit the window's Material accent, so
+                // paint the emphasized action with the theme explicitly.
+                background: Rectangle {
+                    color: theme.accent
+                    radius: Math.min(4, theme.radius)
+                }
+                contentItem: Label {
+                    text: confirmButton.text
+                    font: confirmButton.font
+                    color: theme.accentForeground
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+        }
+    }
+}

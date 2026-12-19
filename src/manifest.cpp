@@ -1,0 +1,194 @@
+#include "manifest.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+
+namespace manifest {
+namespace {
+
+QStringList commaList(const QString &value, QStringList &into) {
+    for (QString part : value.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        part = part.trimmed();
+        if (!part.isEmpty() && !into.contains(part, Qt::CaseInsensitive))
+            into << part;
+    }
+    return into;
+}
+
+void setFirst(QString &field, const QString &value) {
+    if (field.isEmpty() && !value.isEmpty())
+        field = value;
+}
+
+// Split on runs of non-alphanumerics. Digit runs stay numeric so leading
+// zeroes do not make two equal releases look different.
+QStringList tokens(const QString &version) {
+    QStringList out;
+    QString current;
+    bool digits = false;
+    auto flush = [&] {
+        if (!current.isEmpty())
+            out << (digits ? QString::number(current.toULongLong()) : current);
+        current.clear();
+    };
+    for (const QChar c : version) {
+        if (c.isLetterOrNumber()) {
+            const bool isDigit = c.isDigit();
+            if (!current.isEmpty() && isDigit != digits)
+                flush();
+            digits = isDigit;
+            current += c;
+        } else {
+            flush();
+        }
+    }
+    flush();
+    return out;
+}
+
+} // namespace
+
+Manifest parse(const QString &path, const QString &folder) {
+    Manifest result;
+    result.folder = folder;
+    result.manifestPath = path;
+
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return result;
+
+    const QStringList lines = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+    for (const QString &raw : lines) {
+        QString line = raw.trimmed();
+        if (!line.startsWith(QStringLiteral("##")))
+            continue;
+        line = line.mid(2).trimmed();
+        const int colon = line.indexOf(QLatin1Char(':'));
+        if (colon < 0)
+            continue; // Malformed line: ignore it and keep what parses.
+        const QString key = line.left(colon).trimmed();
+        const QString value = line.mid(colon + 1).trimmed();
+        if (key.isEmpty() || value.isEmpty())
+            continue;
+
+        if (key.compare(QStringLiteral("Title"), Qt::CaseInsensitive) == 0) {
+            setFirst(result.title, value);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("Author"), Qt::CaseInsensitive) == 0) {
+            setFirst(result.author, value);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("Version"), Qt::CaseInsensitive) == 0) {
+            setFirst(result.version, value);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("APIVersion"), Qt::CaseInsensitive) == 0) {
+            setFirst(result.apiVersion, value);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("AddOnVersion"), Qt::CaseInsensitive) == 0) {
+            bool ok = false;
+            const int number = value.toInt(&ok);
+            if (ok) result.addonVersion = number;
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("IsLibrary"), Qt::CaseInsensitive) == 0) {
+            const QString lower = value.toLower();
+            result.isLibrary = lower == QStringLiteral("true") || lower == QStringLiteral("1");
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("DependsOn"), Qt::CaseInsensitive) == 0) {
+            commaList(value, result.dependsOn);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("OptionalDependsOn"), Qt::CaseInsensitive) == 0) {
+            commaList(value, result.optionalDependsOn);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("SavedVariables"), Qt::CaseInsensitive) == 0) {
+            commaList(value, result.savedVariables);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("SavedVariablesPerCharacter"), Qt::CaseInsensitive) == 0) {
+            commaList(value, result.savedVariablesPerCharacter);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("LoadBefore"), Qt::CaseInsensitive) == 0) {
+            commaList(value, result.loadBefore);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("LoadAfter"), Qt::CaseInsensitive) == 0) {
+            commaList(value, result.loadAfter);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("LoadDependency"), Qt::CaseInsensitive) == 0) {
+            commaList(value, result.loadDependency);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("Description"), Qt::CaseInsensitive) == 0) {
+            setFirst(result.description, value);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("Donation"), Qt::CaseInsensitive) == 0) {
+            setFirst(result.donation, value);
+            result.valid = true;
+        } else if (key.compare(QStringLiteral("Website"), Qt::CaseInsensitive) == 0) {
+            setFirst(result.website, value);
+            result.valid = true;
+        }
+    }
+    return result;
+}
+
+QList<Manifest> scan(const QString &addonDir) {
+    QList<Manifest> found;
+    if (addonDir.isEmpty())
+        return found;
+    QDir dir(addonDir);
+    if (!dir.isReadable())
+        return found;
+
+    const QFileInfoList folders = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QFileInfo &info : folders) {
+        const QString name = info.fileName();
+        if (name.startsWith(QLatin1Char('.')))
+            continue; // Dot dirs, .mmoam-stage-* and .mmoam-old-* are ours.
+
+        QString path;
+        for (const QString &suffix : {QStringLiteral(".txt"), QStringLiteral(".xml"), QStringLiteral(".addon")}) {
+            const QString candidate = info.absoluteFilePath() + QLatin1Char('/') + name + suffix;
+            if (QFileInfo::exists(candidate)) {
+                path = candidate;
+                break; // The .txt file is canonical when several exist.
+            }
+        }
+        Manifest entry;
+        entry.folder = name;
+        if (!path.isEmpty())
+            entry = parse(path, name);
+        found << entry;
+    }
+    return found;
+}
+
+QString normalizeVersion(const QString &version) {
+    return version.trimmed().simplified();
+}
+
+bool sameVersion(const QString &installed, const QString &available) {
+    const QString a = normalizeVersion(installed);
+    const QString b = normalizeVersion(available);
+    if (a.compare(b, Qt::CaseInsensitive) == 0)
+        return true;
+    const QStringList left = tokens(a);
+    const QStringList right = tokens(b);
+    if (left.size() != right.size())
+        return false;
+    for (int i = 0; i < left.size(); ++i) {
+        const bool numeric = left.at(i).at(0).isDigit();
+        if (numeric != right.at(i).at(0).isDigit())
+            return false;
+        const bool equal = numeric ? left.at(i).toULongLong() == right.at(i).toULongLong()
+                                   : left.at(i).compare(right.at(i), Qt::CaseInsensitive) == 0;
+        if (!equal)
+            return false;
+    }
+    return true;
+}
+
+QString dependencyName(const QString &entry) {
+    static const QRegularExpression constraint(QStringLiteral("\\s*[<>=~].*$"));
+    const int at = entry.indexOf(constraint);
+    return (at < 0 ? entry : entry.left(at)).trimmed();
+}
+
+} // namespace manifest

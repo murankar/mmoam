@@ -1,0 +1,55 @@
+#pragma once
+
+#include <QObject>
+#include <QVariantList>
+
+class AddonIndex;
+class Installer;
+
+// What is actually on disk in AddOns, joined with the mmoui catalog. One row
+// per add-on: a catalog UID can own several folders (UIDir), and a folder that
+// matches nothing in the catalog is still shown as unknown.
+class InstalledModel : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QVariantList addons READ addons NOTIFY addonsChanged)
+    Q_PROPERTY(int count READ count NOTIFY addonsChanged)
+    Q_PROPERTY(int updatesAvailable READ updatesAvailable NOTIFY addonsChanged)
+    Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+
+public:
+    explicit InstalledModel(AddonIndex *index, Installer *installer, QObject *parent = nullptr);
+
+    QVariantList addons() const { return m_rows; }
+    int count() const { return m_rows.size(); }
+    int updatesAvailable() const { return m_updates; }
+    QString statusMessage() const { return m_statusMessage; }
+
+    void setAddonDir(const QString &dir);
+    void setBackupDir(const QString &dir);
+    QString addonDir() const { return m_addonDir; }
+    QString backupDir() const { return m_backupDir; }
+
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE QVariantList search(const QString &query, bool updatesOnly) const;
+    // Both are user actions only. remove() backs up before it deletes and
+    // reports failure without touching the folders.
+    Q_INVOKABLE bool remove(const QString &key);
+    Q_INVOKABLE void update(const QString &key);
+    Q_INVOKABLE void updateAll();
+
+signals:
+    void addonsChanged();
+    void statusMessageChanged();
+
+private:
+    int rowFor(const QString &key) const;
+    void setStatusMessage(const QString &message);
+
+    AddonIndex *m_index = nullptr;
+    Installer *m_installer = nullptr;
+    QString m_addonDir;
+    QString m_backupDir;
+    QString m_statusMessage;
+    QVariantList m_rows;
+    int m_updates = 0;
+};
