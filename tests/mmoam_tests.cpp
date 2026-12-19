@@ -1219,6 +1219,60 @@ private slots:
             QVERIFY(!info.fileName().startsWith(QStringLiteral(".mmoam-")));
     }
 
+    void installerWorksThroughSymlinkedAddonDir() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        const QString link = home.filePath("link-to-addons");
+        const QString backups = cache.filePath("backups");
+        QVERIFY(QDir().mkpath(addon));
+        QVERIFY(QFile::link(addon, link));
+        QVERIFY(QFileInfo(link).isSymLink());
+
+        const QByteArray firstZip = makeZip(
+            {{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", "## Title: LibAddonMenu\n## Version: 1.0\n"},
+             {"LibAddonMenu-2.0/settings.lua", "local x = 1\n"}});
+        QVERIFY(!firstZip.isEmpty());
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QString url = server.baseUrl() + "/downloads/1.zip";
+        server.routes.insert("/downloads/1.zip", firstZip);
+        writeFixture(cache.path());
+        AddonIndex index(cache.path(), server.baseUrl());
+        writeDetails(cache.path(), "1", QCryptographicHash::hash(firstZip, QCryptographicHash::Md5).toHex(), url,
+                     {"LibAddonMenu-2.0"});
+        Installer installer(&index, cache.filePath("installer"));
+        installer.setAddonDir(link);
+        installer.setBackupDir(backups);
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installer.install({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(finished.first().at(0).toBool());
+        QCOMPARE(installer.items().first().toMap().value("state").toString(), QString("done"));
+        const QString folder = addon + "/LibAddonMenu-2.0";
+        QVERIFY(QFileInfo::exists(folder + "/LibAddonMenu-2.0.txt"));
+        QVERIFY(QFileInfo::exists(folder + "/settings.lua"));
+        for (const QString &entry : QDir(addon).entryList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot))
+            QVERIFY(!entry.startsWith(QStringLiteral(".mmoam-stage-")));
+
+        const QByteArray secondZip = makeZip(
+            {{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt", "## Title: LibAddonMenu\n## Version: 2.0\n"},
+             {"LibAddonMenu-2.0/new.txt", "new"}});
+        QVERIFY(!secondZip.isEmpty());
+        server.routes.insert("/downloads/1.zip", secondZip);
+        writeDetails(cache.path(), "1", QCryptographicHash::hash(secondZip, QCryptographicHash::Md5).toHex(), url,
+                     {"LibAddonMenu-2.0"});
+        QSignalSpy updated(&installer, &Installer::finished);
+        installer.update({"1"});
+        QTRY_VERIFY_WITH_TIMEOUT(updated.count() > 0, 5000);
+        QVERIFY(updated.first().at(0).toBool());
+        QCOMPARE(installer.items().first().toMap().value("state").toString(), QString("done"));
+        QVERIFY(QFileInfo::exists(folder + "/new.txt"));
+        QVERIFY(!QFileInfo::exists(folder + "/settings.lua"));
+        for (const QString &entry : QDir(addon).entryList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot))
+            QVERIFY(!entry.startsWith(QStringLiteral(".mmoam-stage-")));
+    }
+
     void installerKeepsGoingAfterAFailure() {
         QTemporaryDir cache, home;
         const QString addon = home.filePath("ESO/live/AddOns");

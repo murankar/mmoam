@@ -389,7 +389,13 @@ void Installer::startExtraction(int index, const QString &uid, const QByteArray 
     // Staging lives inside AddOns, so the final move is a rename on the same
     // filesystem and never leaves a half-extracted addon behind. It is kept
     // until the dependency check and the user's answer are done.
-    auto staging = std::make_shared<QTemporaryDir>(m_addonDir + "/.mmoam-stage-XXXXXX");
+    // libarchive's SECURE_SYMLINKS refuses to extract through a symlinked
+    // path component (e.g. Steam's ~/.steam/steam -> ~/.local/share/Steam),
+    // so create staging under the canonical directory while still renaming
+    // to the configured path below.
+    const QString canonicalAddonDir = QFileInfo(m_addonDir).canonicalFilePath();
+    const QString stagingBase = canonicalAddonDir.isEmpty() ? m_addonDir : canonicalAddonDir;
+    auto staging = std::make_shared<QTemporaryDir>(stagingBase + "/.mmoam-stage-XXXXXX");
     if (!staging->isValid()) {
         staging.reset();
         failItem(index, tr("Could not create a staging folder in the add-on folder."));
