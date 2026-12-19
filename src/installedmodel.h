@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QObject>
 #include <QVariantList>
 
@@ -53,6 +54,8 @@ signals:
 private:
     int rowFor(const QString &key) const;
     void setStatusMessage(const QString &message);
+    void loadAppliedUpdates();
+    void persistAppliedUpdates();
 
     AddonIndex *m_index = nullptr;
     Installer *m_installer = nullptr;
@@ -62,4 +65,7 @@ private:
     QVariantList m_rows;
     int m_updates = 0;
     int m_missingDependencies = 0;
+    QHash<QString, QString> m_appliedUpdates;
+    QHash<QString, QString> m_pendingUpdates;
+    bool m_appliedLoaded = false;
 };

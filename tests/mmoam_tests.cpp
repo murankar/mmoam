@@ -4531,6 +4531,350 @@ private slots:
         QCOMPARE(record.value("uid").toString(), QString());
         QCOMPARE(record.value("folders").toArray().first().toString(), QString("MinionAddon"));
     }
+
+    void sharedCatalogFolderPrefersRightOwner() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(writeAddonManifest(addon, "LibAddonMenu-2.0", "LibAddonMenu 2.0", "2.0 r43"));
+        QVERIFY(writeAddonManifest(addon, "Destinations", "Destinations", "1.0"));
+
+        // Both entries claim LibAddonMenu-2.0; only the proper owner has the
+        // installed version. The bundled entry claims three folders and is
+        // listed first, so picking it would wrongly flag an update.
+        QJsonObject provisions = catalogEntry("101", "ProvisionsTeamFormation", "ProvisionsTeamFormation", "1.5");
+        provisions.insert("UIDir", QJsonArray{QStringLiteral("ProvisionsTeamFormation"),
+                                              QStringLiteral("LibAddonMenu-2.0"),
+                                              QStringLiteral("LibStub")});
+        const QJsonObject lam = catalogEntry("100", "LibAddonMenu-2.0", "LibAddonMenu-2.0", "2.0 r43");
+        // Two entries claim Destinations; the title match must win over the
+        // first entry in the catalog.
+        const QJsonObject mapPins = catalogEntry("202", "Map Pins", "Destinations", "9.0");
+        const QJsonObject destinations = catalogEntry("201", "Destinations", "Destinations", "1.0");
+        writeIndexArray(cache.path(), QJsonArray{provisions, lam, mapPins, destinations});
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        Installer installer(&index);
+        installer.setAddonDir(addon);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+
+        QCOMPARE(installed.count(), 2);
+        QCOMPARE(installed.updatesAvailable(), 0);
+        const QVariantMap lamRow = installedRow(installed, "100");
+        QVERIFY(!lamRow.isEmpty());
+        QCOMPARE(lamRow.value("availableVersion").toString(), QString("2.0 r43"));
+        QVERIFY(!lamRow.value("updateAvailable").toBool());
+        QVERIFY(installedRow(installed, "101").isEmpty());
+
+        const QVariantMap destRow = installedRow(installed, "201");
+        QVERIFY(!destRow.isEmpty());
+        QCOMPARE(destRow.value("availableVersion").toString(), QString("1.0"));
+        QVERIFY(!destRow.value("updateAvailable").toBool());
+        QVERIFY(installedRow(installed, "202").isEmpty());
+    }
+
+    void sameVersionTokenEquivalence() {
+        QVERIFY(manifest::sameVersion("1.0.47", "1.0 r47"));
+        QVERIFY(manifest::sameVersion("0.79", "v0.79"));
+        QVERIFY(!manifest::sameVersion("2.0 r43", "2.0 r39"));
+        QVERIFY(!manifest::sameVersion("2", "5"));
+        QVERIFY(!manifest::sameVersion("2.0.4", "2.0.7"));
+    }
+
+    void installedDependenciesHideBadgeForInstalledMatches() {
+        QTemporaryDir cache, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(writeAddonManifest(addon, "LibAddonMenu-2.0", "LibAddonMenu 2.0", "2.0 r43",
+                                   "## IsLibrary: true\n"));
+        QVERIFY(writeAddonManifest(addon, "ConsumerFolder", "ConsumerFolder", "1.0",
+                                   "## DependsOn: LibAddonMenu-2.0 >=41\n"));
+        QVERIFY(writeAddonManifest(addon, "ConsumerTitle", "ConsumerTitle", "1.0",
+                                   "## DependsOn: LibAddonMenu 2.0 >=41\n"));
+        QVERIFY(writeAddonManifest(addon, "ConsumerMissing", "ConsumerMissing", "1.0",
+                                   "## DependsOn: SkyUI >=5.0\n"));
+        writeIndexArray(cache.path(), QJsonArray{catalogEntry("4", "SkyUI", "SkyUI", "5.0")});
+
+        AddonIndex index(cache.path(), "http://127.0.0.1:1");
+        Installer installer(&index);
+        installer.setAddonDir(addon);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+
+        // The installed version fails the constraint numerically, but it is
+        // present by folder or title, so no missing-dependency badge appears.
+        const QVariantMap byFolder = installedRow(installed, "ConsumerFolder");
+        QVERIFY(!byFolder.isEmpty());
+        QVERIFY(byFolder.value("missingDependencies").toStringList().isEmpty());
+        QVERIFY(byFolder.value("missingDependencyDetails").toList().isEmpty());
+        const QVariantMap byTitle = installedRow(installed, "ConsumerTitle");
+        QVERIFY(!byTitle.isEmpty());
+        QVERIFY(byTitle.value("missingDependencies").toStringList().isEmpty());
+        QVERIFY(byTitle.value("missingDependencyDetails").toList().isEmpty());
+
+        const QVariantMap absent = installedRow(installed, "ConsumerMissing");
+        QVERIFY(!absent.isEmpty());
+        const QStringList missing = absent.value("missingDependencies").toStringList();
+        QCOMPARE(missing, QStringList{QStringLiteral("SkyUI")});
+        const QVariantList details = absent.value("missingDependencyDetails").toList();
+        QCOMPARE(details.size(), 1);
+        QCOMPARE(details.first().toMap().value("uid").toString(), QString("4"));
+        QCOMPARE(installed.missingDependenciesCount(), 1);
+    }
+
+    void installDependenciesSkipsInstalledUid() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        QVERIFY(QDir().mkpath(cache));
+        writeIndexArray(cache, dependencyCatalog());
+        // Consumer names "Dressing Room", which resolves through the catalog
+        // to UID 3, whose folder DressingRoomAlt is already present on disk.
+        QVERIFY(writeAddonManifest(addon, "Consumer", "Consumer", "1.0",
+                                   "## DependsOn: Dressing Room >=9\n"));
+        QVERIFY(writeAddonManifest(addon, "DressingRoomAlt", "Another Addon", "1.0"));
+
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(dir.filePath("backups"));
+        InstalledModel installed(&index, &installer);
+        installed.setBackupDir(dir.filePath("backups"));
+        installed.setAddonDir(addon);
+
+        const QVariantMap consumer = installedRow(installed, "Consumer");
+        QVERIFY(!consumer.isEmpty());
+        QVERIFY(consumer.value("missingDependencies").toStringList().contains(QStringLiteral("Dressing Room")));
+        const QVariantList details = consumer.value("missingDependencyDetails").toList();
+        QCOMPARE(details.size(), 1);
+        QCOMPARE(details.first().toMap().value("uid").toString(), QString("3"));
+        QCOMPARE(installed.missingDependenciesCount(), 1);
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installed.installDependencies(consumer.value("key").toString());
+        QCOMPARE(installed.statusMessage(), QString("All dependencies are already installed."));
+        QVERIFY(!installer.running());
+        QTest::qWait(100);
+        QCOMPARE(finished.count(), 0);
+        QVERIFY(!installer.running());
+    }
+
+    void appliedUpdateRecordSuppressesBadgeUntilCatalogChanges() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(writeAddonManifest(addon, "LibAddonMenu-2.0", "LibAddonMenu", "1.0"));
+        FixtureServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+        const QByteArray zip = makeZip({{"LibAddonMenu-2.0/LibAddonMenu-2.0.txt",
+                                         "## Title: LibAddonMenu\n## Author: tester\n## Version: 1.0\n"},
+                                        {"LibAddonMenu-2.0/new.txt", "new"}});
+        QVERIFY(!zip.isEmpty());
+        const QString url = server.baseUrl() + "/downloads/1.zip";
+        server.routes.insert("/downloads/1.zip", zip);
+        writeFixture(cache);
+        server.routes.insert("/filelist.json", QJsonDocument(fixtureAddons()).toJson());
+        server.routes.insert("/categorylist.json", QJsonDocument(fixtureCategories()).toJson());
+
+        AddonIndex index(cache, server.baseUrl());
+        writeDetails(cache, "1", QCryptographicHash::hash(zip, QCryptographicHash::Md5).toHex(), url,
+                     {"LibAddonMenu-2.0"});
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        installed.setBackupDir(backups);
+        installed.setAddonDir(addon);
+        QCOMPARE(installed.updatesAvailable(), 1);
+        QVERIFY(installedRow(installed, "1").value("updateAvailable").toBool());
+
+        QSignalSpy finished(&installer, &Installer::finished);
+        installed.updateAll();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(finished.first().at(0).toBool());
+        // The archive kept the old manifest version, so the row is only
+        // quiet because the applied catalog version was recorded.
+        const Manifest onDisk = manifest::parse(addon + "/LibAddonMenu-2.0/LibAddonMenu-2.0.txt",
+                                                "LibAddonMenu-2.0");
+        QVERIFY(onDisk.valid);
+        QCOMPARE(onDisk.version, QString("1.0"));
+        QVERIFY(QFileInfo::exists(addon + "/LibAddonMenu-2.0/new.txt"));
+        const QVariantMap after = installedRow(installed, "1");
+        QCOMPARE(after.value("installedVersion").toString(), QString("1.0"));
+        QCOMPARE(after.value("availableVersion").toString(), QString("2.0"));
+        QVERIFY(!after.value("updateAvailable").toBool());
+        QCOMPARE(installed.updatesAvailable(), 0);
+
+        const QString appliedPath = cache + "/applied-updates.json";
+        QVERIFY(QFileInfo::exists(appliedPath));
+        QFile applied(appliedPath);
+        QVERIFY(applied.open(QIODevice::ReadOnly));
+        const QJsonDocument appliedDoc = QJsonDocument::fromJson(applied.readAll());
+        QVERIFY(appliedDoc.isObject());
+        QCOMPARE(appliedDoc.object().value("1").toString(), QString("2.0"));
+
+        // A newer catalog version for the same UID is flagged again.
+        QJsonArray changed = fixtureAddons();
+        for (int i = 0; i < changed.size(); ++i) {
+            QJsonObject entry = changed.at(i).toObject();
+            if (entry.value("UID").toString() == QStringLiteral("1")) {
+                entry.insert("UIVersion", QStringLiteral("3.0"));
+                changed[i] = entry;
+            }
+        }
+        writeIndexArray(cache, changed);
+        server.routes.insert("/filelist.json", QJsonDocument(changed).toJson());
+        QSignalSpy refreshed(&index, &AddonIndex::refreshed);
+        index.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(refreshed.count() > 0, 5000);
+        QVERIFY(refreshed.first().at(0).toBool());
+        QCOMPARE(index.addonFor("1").value("version").toString(), QString("3.0"));
+        installed.refresh();
+        const QVariantMap flagged = installedRow(installed, "1");
+        QVERIFY(flagged.value("updateAvailable").toBool());
+        QCOMPARE(flagged.value("availableVersion").toString(), QString("3.0"));
+        QCOMPARE(installed.updatesAvailable(), 1);
+    }
+
+    void updateAllButtonStaysVisibleWhenDisabled() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        const QString backups = dir.filePath("backups");
+        writeFixture(cache);
+        QVERIFY(makeAddonDir(addon));
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        installed.setBackupDir(backups);
+        installed.setAddonDir(addon);
+        QCOMPARE(installed.updatesAvailable(), 0);
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto *browse = item(window->contentItem(), "browseView");
+        QVERIFY(browse);
+        QVERIFY(QMetaObject::invokeMethod(browse, "releaseFocus"));
+        QTest::keyClick(window, '2');
+        QCOMPARE(window->property("section").toInt(), 1);
+
+        auto *all = item(window->contentItem(), "updateAllButton");
+        QVERIFY(all);
+        QVERIFY(all->property("visible").toBool());
+        QVERIFY(!all->property("enabled").toBool());
+
+        QVERIFY(writeAddonManifest(addon, "LibAddonMenu-2.0", "LibAddonMenu", "1.0"));
+        installed.refresh();
+        QCOMPARE(installed.updatesAvailable(), 1);
+        QTRY_VERIFY(all->property("enabled").toBool());
+        QVERIFY(all->property("visible").toBool());
+        QVERIFY(all->property("text").toString().contains(QStringLiteral("(1)")));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void installedErrorLabelReflectsInstallerError() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(makeAddonDir(addon));
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        // No add-on folder on the installer: install() must fail with an error.
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        KeyBindings keyBindings(dir.filePath("config"));
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto *browse = item(window->contentItem(), "browseView");
+        QVERIFY(browse);
+        QVERIFY(QMetaObject::invokeMethod(browse, "releaseFocus"));
+        QTest::keyClick(window, '2');
+        QCOMPARE(window->property("section").toInt(), 1);
+
+        auto *label = item(window->contentItem(), "installedError");
+        QVERIFY(label);
+        QVERIFY(!label->property("visible").toBool());
+        QVERIFY(!installer.running());
+
+        installer.install(QVariantList{QStringLiteral("1")});
+        QVERIFY(!installer.error().isEmpty());
+        QTRY_VERIFY(label->property("visible").toBool());
+        QCOMPARE(label->property("text").toString(), installer.error());
+        QVERIFY(label->property("text").toString().contains(QStringLiteral("add-on folder")));
+        QVERIFY(!installer.running());
+
+        installer.clear();
+        QVERIFY(installer.error().isEmpty());
+        QTRY_VERIFY(!label->property("visible").toBool());
+        QCOMPARE(label->property("text").toString(), QString());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
 };
 
 

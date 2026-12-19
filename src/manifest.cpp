@@ -171,17 +171,40 @@ bool sameVersion(const QString &installed, const QString &available) {
         return true;
     const QStringList left = tokens(a);
     const QStringList right = tokens(b);
-    if (left.size() != right.size())
-        return false;
-    for (int i = 0; i < left.size(); ++i) {
-        const bool numeric = left.at(i).at(0).isDigit();
-        if (numeric != right.at(i).at(0).isDigit())
-            return false;
-        const bool equal = numeric ? left.at(i).toULongLong() == right.at(i).toULongLong()
-                                   : left.at(i).compare(right.at(i), Qt::CaseInsensitive) == 0;
-        if (!equal)
-            return false;
+    if (left.size() == right.size()) {
+        bool match = true;
+        for (int i = 0; i < left.size(); ++i) {
+            const bool numeric = left.at(i).at(0).isDigit();
+            if (numeric != right.at(i).at(0).isDigit()) {
+                match = false;
+                break;
+            }
+            const bool equal = numeric ? left.at(i).toULongLong() == right.at(i).toULongLong()
+                                       : left.at(i).compare(right.at(i), Qt::CaseInsensitive) == 0;
+            if (!equal) {
+                match = false;
+                break;
+            }
+        }
+        if (match)
+            return true;
     }
+    // Final fallback: ignore pure-alphabetic scheme markers ("r", "v", "b")
+    // so "1.0.47" matches "1.0 r47" and "0.79" matches "v0.79".
+    auto withoutMarkers = [](const QStringList &list) {
+        QStringList out;
+        for (const QString &token : list)
+            if (!token.isEmpty() && token.at(0).isDigit())
+                out << token;
+        return out;
+    };
+    const QStringList filteredLeft = withoutMarkers(left);
+    const QStringList filteredRight = withoutMarkers(right);
+    if (filteredLeft.isEmpty() || filteredLeft.size() != filteredRight.size())
+        return false;
+    for (int i = 0; i < filteredLeft.size(); ++i)
+        if (filteredLeft.at(i).toULongLong() != filteredRight.at(i).toULongLong())
+            return false;
     return true;
 }
 

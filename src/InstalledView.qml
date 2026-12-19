@@ -278,6 +278,15 @@ Item {
             color: theme.colors.red || theme.foreground
         }
 
+        Label {
+            objectName: "installedError"
+            Layout.fillWidth: true
+            visible: installer.error !== ""
+            text: installer.error
+            wrapMode: Text.Wrap
+            color: theme.colors.red || theme.foreground
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true

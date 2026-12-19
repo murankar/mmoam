@@ -115,7 +115,7 @@
   "Missing dependency: %1": "Manglende afhængighed: %1",
   "Needed by %1": "Brugt af %1",
   "No catalog entry is available for: %1.": "Der findes ikke et katalogindlæg for: %1.",
-  "No missing dependencies were found.": "Der blev ikke fundet manglende afhængigheder.",
+  "All dependencies are already installed.": "Alle afhængigheder er allerede installeret.",
   "Not found in the catalog": "Ikke fundet i kataloget",
   "The staged add-on was lost.": "Det midlertidigt udpakkede add-on blev mistet.",
   "These add-ons need other add-ons to work.": "Disse add-ons kræver andre add-ons for at virke.",

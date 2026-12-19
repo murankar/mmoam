@@ -9,8 +9,12 @@
 #include <QDir>
 
 #include <algorithm>
+#include <QFile>
 #include <QFileInfo>
 #include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
 #include <QSet>
 
 namespace {
@@ -19,6 +23,55 @@ void mergeList(QStringList &into, const QStringList &values) {
     for (const QString &value : values)
         if (!into.contains(value, Qt::CaseInsensitive))
             into << value;
+}
+
+int dirCount(const QVariantMap &addon) {
+    return addon.value("dirs").toList().size();
+}
+
+// Several catalog entries can share a UIDir (for example bundled libraries).
+// Pick the owner deterministically: the manifest title, then the folder name,
+// then the fewest directories, then the first entry.
+QVariantMap chooseForFolder(const QList<QVariantMap> &candidates, const QString &folder, const QString &title) {
+    if (candidates.isEmpty())
+        return QVariantMap();
+    if (!title.isEmpty()) {
+        for (const QVariantMap &addon : candidates)
+            if (addon.value("name").toString().compare(title, Qt::CaseInsensitive) == 0)
+                return addon;
+    }
+    for (const QVariantMap &addon : candidates)
+        if (addon.value("name").toString().compare(folder, Qt::CaseInsensitive) == 0)
+            return addon;
+    QVariantMap best = candidates.first();
+    for (const QVariantMap &addon : candidates)
+        if (dirCount(addon) < dirCount(best))
+            best = addon;
+    return best;
+}
+
+QVariantMap chooseForTitle(const QList<QVariantMap> &candidates, const QSet<QString> &installedLower) {
+    if (candidates.isEmpty())
+        return QVariantMap();
+    QVariantMap best;
+    bool bestHasInstalled = false;
+    int bestDirs = 0;
+    for (const QVariantMap &addon : candidates) {
+        bool hasInstalled = false;
+        for (const QVariant &dir : addon.value("dirs").toList())
+            if (installedLower.contains(dir.toString().toLower())) {
+                hasInstalled = true;
+                break;
+            }
+        const int dirs = dirCount(addon);
+        if (best.isEmpty() || (hasInstalled && !bestHasInstalled)
+            || (hasInstalled == bestHasInstalled && dirs < bestDirs)) {
+            best = addon;
+            bestHasInstalled = hasInstalled;
+            bestDirs = dirs;
+        }
+    }
+    return best;
 }
 
 struct Group {
@@ -75,7 +128,65 @@ InstalledModel::InstalledModel(AddonIndex *index, Installer *installer, QObject 
     : QObject(parent), m_index(index), m_installer(installer) {
     // An install or update changes what is on disk, so rescan when it ends.
     if (m_installer)
-        connect(m_installer, &Installer::finished, this, [this] { refresh(); });
+        connect(m_installer, &Installer::finished, this, [this](bool success) {
+            if (success) {
+                if (m_index)
+                    loadAppliedUpdates();
+                if (!m_pendingUpdates.isEmpty()) {
+                    for (auto it = m_pendingUpdates.cbegin(); it != m_pendingUpdates.cend(); ++it)
+                        m_appliedUpdates.insert(it.key(), it.value());
+                    persistAppliedUpdates();
+                }
+            }
+            m_pendingUpdates.clear();
+            refresh();
+        });
+}
+
+void InstalledModel::loadAppliedUpdates() {
+    if (m_appliedLoaded)
+        return;
+    m_appliedLoaded = true;
+    if (!m_index)
+        return;
+    const QString cacheDir = m_index->cacheDir();
+    if (cacheDir.isEmpty())
+        return;
+    QFile file(cacheDir + QStringLiteral("/applied-updates.json"));
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+        return;
+    const QJsonObject object = doc.object();
+    for (auto it = object.begin(); it != object.end(); ++it)
+        if (it.value().isString())
+            m_appliedUpdates.insert(it.key(), it.value().toString());
+}
+
+void InstalledModel::persistAppliedUpdates() {
+    if (m_index) {
+        // Drop entries for catalog versions that are no longer current.
+        for (auto it = m_appliedUpdates.begin(); it != m_appliedUpdates.end();) {
+            const QString current = m_index->addonFor(it.key()).value("version").toString();
+            if (current != it.value())
+                it = m_appliedUpdates.erase(it);
+            else
+                ++it;
+        }
+    }
+    if (!m_index || m_index->cacheDir().isEmpty())
+        return;
+    const QString cacheDir = m_index->cacheDir();
+    QDir().mkpath(cacheDir);
+    QJsonObject object;
+    for (auto it = m_appliedUpdates.cbegin(); it != m_appliedUpdates.cend(); ++it)
+        object.insert(it.key(), it.value());
+    QSaveFile file(cacheDir + QStringLiteral("/applied-updates.json"));
+    if (!file.open(QIODevice::WriteOnly))
+        return;
+    file.write(QJsonDocument(object).toJson(QJsonDocument::Compact));
+    file.commit();
 }
 
 void InstalledModel::setAddonDir(const QString &dir) {
@@ -111,11 +222,26 @@ void InstalledModel::refresh() {
     }
     const QList<Manifest> manifests = manifest::scan(m_addonDir);
     QList<dependencies::AddonInfo> installedInfos;
-    for (const Manifest &entry : manifests)
-        installedInfos << dependencies::fromManifest(entry);
+    QSet<QString> installedNames;
+    QSet<QString> installedFoldersLower;
+    for (const Manifest &entry : manifests) {
+        const dependencies::AddonInfo info = dependencies::fromManifest(entry);
+        installedInfos << info;
+        const QString folderKey = entry.folder.trimmed().toCaseFolded();
+        if (!folderKey.isEmpty()) {
+            installedNames.insert(folderKey);
+            installedFoldersLower.insert(entry.folder.toLower());
+        }
+        const QString titleKey = info.name.trimmed().toCaseFolded();
+        if (!titleKey.isEmpty())
+            installedNames.insert(titleKey);
+    }
 
-    QHash<QString, QVariantMap> byFolder;
-    QHash<QString, QVariantMap> byName;
+    if (m_index)
+        loadAppliedUpdates();
+
+    QHash<QString, QList<QVariantMap>> byFolder;
+    QHash<QString, QList<QVariantMap>> byName;
     if (m_index) {
         for (const QVariant &entry : m_index->addons()) {
             const QVariantMap addon = entry.toMap();
@@ -123,10 +249,10 @@ void InstalledModel::refresh() {
             if (uid.isEmpty())
                 continue;
             for (const QVariant &folder : addon.value("dirs").toList())
-                byFolder.insert(folder.toString().toLower(), addon);
+                byFolder[folder.toString().toLower()] << addon;
             const QString name = addon.value("name").toString();
             if (!name.isEmpty())
-                byName.insert(name.toLower(), addon);
+                byName[name.toLower()] << addon;
         }
     }
 
@@ -136,9 +262,10 @@ void InstalledModel::refresh() {
     for (const Manifest &item : manifests) {
         allFolders << item.folder;
         const QString folderKey = item.folder.toLower();
-        QVariantMap catalog = byFolder.value(folderKey);
+        QVariantMap catalog = chooseForFolder(byFolder.value(folderKey), item.folder,
+                                              item.valid ? item.title : QString());
         if (catalog.isEmpty() && item.valid && !item.title.isEmpty())
-            catalog = byName.value(item.title.toLower());
+            catalog = chooseForTitle(byName.value(item.title.toLower()), installedFoldersLower);
         const QString uid = catalog.value("uid").toString();
         const QString key = uid.isEmpty() ? QStringLiteral("folder:") + folderKey : QStringLiteral("uid:") + uid;
 
@@ -189,12 +316,15 @@ void InstalledModel::refresh() {
         QStringList missingNames, missingUids;
         QVariantList missingDetails;
         for (const dependencies::Dependency &dep : missingDeps) {
+            // Installed-but-older still counts as installed for the badge.
+            if (installedNames.contains(dep.name.trimmed().toCaseFolded()))
+                continue;
             missingNames << dep.name;
             if (!dep.uid.isEmpty())
                 missingUids << dep.uid;
             missingDetails << dep.toMap();
         }
-        missing += missingDeps.size();
+        missing += missingNames.size();
 
         QVariantMap row;
         row.insert(QStringLiteral("key"), group.uid.isEmpty() ? group.folders.first() : group.uid);
@@ -218,7 +348,8 @@ void InstalledModel::refresh() {
         const QVariantMap catalog = m_index ? m_index->addonFor(group.uid) : QVariantMap();
         const QString available = group.uid.isEmpty() ? QString() : catalog.value("version").toString();
         const bool update = !group.uid.isEmpty() && !group.version.isEmpty()
-                            && !manifest::sameVersion(group.version, available);
+                            && !manifest::sameVersion(group.version, available)
+                            && m_appliedUpdates.value(group.uid) != available;
         row.insert(QStringLiteral("availableVersion"), available);
         row.insert(QStringLiteral("updateAvailable"), update);
         if (update)
@@ -417,15 +548,22 @@ void InstalledModel::update(const QString &key) {
         return;
     }
     setStatusMessage(QString());
-    m_installer->update(QVariantList{row.value("uid").toString()});
+    const QString uid = row.value("uid").toString();
+    m_pendingUpdates.clear();
+    m_pendingUpdates.insert(uid, row.value("availableVersion").toString());
+    m_installer->update(QVariantList{uid});
 }
 
 void InstalledModel::updateAll() {
     QStringList uids;
+    QHash<QString, QString> versions;
     for (const QVariant &entry : m_rows) {
         const QVariantMap row = entry.toMap();
-        if (row.value("updateAvailable").toBool() && !row.value("uid").toString().isEmpty())
-            uids << row.value("uid").toString();
+        const QString uid = row.value("uid").toString();
+        if (row.value("updateAvailable").toBool() && !uid.isEmpty()) {
+            uids << uid;
+            versions.insert(uid, row.value("availableVersion").toString());
+        }
     }
     if (uids.isEmpty()) {
         setStatusMessage(tr("No updates are available."));
@@ -433,8 +571,11 @@ void InstalledModel::updateAll() {
     }
     setStatusMessage(QString());
     QVariantList values;
-    for (const QString &uid : uids)
+    m_pendingUpdates.clear();
+    for (const QString &uid : uids) {
         values << uid;
+        m_pendingUpdates.insert(uid, versions.value(uid));
+    }
     m_installer->update(values);
 }
 
@@ -449,14 +590,25 @@ void InstalledModel::installDependencies(const QString &key) {
     for (const QVariant &entry : row.value("missingDependencyDetails").toList()) {
         const QVariantMap dep = entry.toMap();
         const QString uid = dep.value("uid").toString();
-        if (uid.isEmpty())
+        if (uid.isEmpty()) {
             unknown << dep.value("name").toString();
-        else if (!uids.contains(uid))
+            continue;
+        }
+        const QVariantMap addon = m_index ? m_index->addonFor(uid) : QVariantMap();
+        bool installedOnDisk = false;
+        for (const QVariant &dir : addon.value("dirs").toList()) {
+            const QString folder = dir.toString();
+            if (!folder.isEmpty() && QFileInfo(m_addonDir + QLatin1Char('/') + folder).isDir()) {
+                installedOnDisk = true;
+                break;
+            }
+        }
+        if (!installedOnDisk && !uids.contains(uid))
             uids << uid;
     }
     if (uids.isEmpty()) {
         if (unknown.isEmpty())
-            setStatusMessage(tr("No missing dependencies were found."));
+            setStatusMessage(tr("All dependencies are already installed."));
         else
             setStatusMessage(tr("No catalog entry is available for: %1.").arg(unknown.join(QStringLiteral(", "))));
         return;
@@ -465,9 +617,6 @@ void InstalledModel::installDependencies(const QString &key) {
     QVariantList values;
     for (const QString &uid : uids)
         values << uid;
-    // Updating keeps a copy of an older dependency under the backup folder.
-    if (!m_backupDir.isEmpty())
-        m_installer->update(values);
-    else
-        m_installer->install(values);
+    // Only absent add-ons remain, so install them; never re-update installed ones.
+    m_installer->install(values);
 }
