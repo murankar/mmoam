@@ -2,6 +2,7 @@
 
 #include "addonindex.h"
 #include "backup.h"
+#include "logging.h"
 #include "manifest.h"
 
 #include <archive.h>
@@ -777,10 +778,7 @@ void Installer::complete(bool success) {
 
     // Diagnostics live beside the TTC log. A log failure must never fail the
     // run itself, so every step ignores errors.
-    const QString stateFromEnv = qEnvironmentVariable("MMOAM_STATE_DIR");
-    const QString defaultState = stateFromEnv.isEmpty()
-                                     ? QDir::homePath() + QStringLiteral("/.local/state/mmoam") : stateFromEnv;
-    const QString stateDir = QDir::cleanPath(defaultState);
+    const QString stateDir = logging::stateDir();
     if (QDir().mkpath(stateDir)) {
         QFile log(stateDir + QStringLiteral("/installer.log"));
         if (log.open(QIODevice::WriteOnly | QIODevice::Append)) {
@@ -804,6 +802,24 @@ void Installer::complete(bool success) {
             log.write((lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8());
             log.close();
         }
+    }
+
+    // The same run in the main log, so one pasted file shows what happened.
+    if (success)
+        qCInfo(logging::installer) << "run finished: success," << m_items.size() << "item(s)";
+    else
+        qCWarning(logging::installer) << "run finished: failure," << m_items.size() << "item(s)";
+    for (const QVariant &entry : m_items) {
+        const QVariantMap item = entry.toMap();
+        QString error = item.value("error").toString();
+        error.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        const QString uid = item.value("uid").toString();
+        const QString name = item.value("name").toString();
+        const QString state = item.value("state").toString();
+        if (error.isEmpty())
+            qCInfo(logging::installer) << uid << name << "state=" << state;
+        else
+            qCWarning(logging::installer) << uid << name << "state=" << state << "error=" << error;
     }
 
     m_running = false;

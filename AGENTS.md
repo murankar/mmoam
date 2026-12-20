@@ -115,6 +115,7 @@ flatpak run com.uritechlab.mmoam   # run the Flatpak build
   - `MMOAM_CONFIG_DIR` — overrides `~/.config/mmoam` for settings and key bindings.
   - `XDG_CACHE_HOME` — relocates `~/.cache/mmoam` (via `QStandardPaths::CacheLocation`).
   - `MMOAM_API_BASE` — replaces the mmoui API base URL for offline fixtures.
+  - `MMOAM_DEBUG` — `1` adds debug-level lines to `mmoam.log`.
   - `MMOAM_LOOK_DETAILS_IMAGE` — local image path for the details-pane preview (no network).
   - `OMARCHY_LOOK_SCREENSHOT`, `OMARCHY_LOOK_SIZE`, `OMARCHY_LOOK_KEYS`,
     `OMARCHY_LOOK_DELAY_MS` — screenshot output, WxH, shortcut keys, settle delay.
@@ -148,7 +149,8 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   `bbcode` (ESOUI BBCode →
   plain text), `keybindings` (action registry, persistence, conflicts),
   `portalfilepicker` + `filepicker.h` (XDG portal folder picker + fallback),
-  `theme` (live palette/window rounding), `translator` (live locale, catalogs).
+  `theme` (live palette/window rounding), `translator` (live locale, catalogs),
+  `logging` (message handler, log categories, state-dir resolver).
 - QML views: `Main.qml` (shell, sidebar, settings/about dialogs, shortcuts),
   `BrowseView.qml`, `InstalledView.qml`, `BackupsView.qml`, `HelpView.qml`,
   `TtcView.qml`, shared `AddonDetailsPane.qml`.
@@ -266,7 +268,7 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 | --- | --- |
 | `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`/`pts`), `setupComplete`, `keyBindings`, `ptsEnabled`, `ptsCopyDefault` (`copy`/`skip`/`""`), `ptsSwitchDefault` (`switch`/`stay`/`""`), `ttcMode` (`off`/`whileOpen`/`persistent`), `ttcIntervalSeconds` (default 21600 = 6 h, clamped 900–86400), `ttcAutoOffHours` (default 6, 0 = never), `ttcRegion` (`na`/`eu`/`both`); written atomically (QSaveFile). The PTS defaults are persisted on their own as soon as a dialog's permanent choice is made; TTC keys persist immediately on change. `MMOAM_CONFIG_DIR` overrides the directory. |
 | `~/.cache/mmoam/` | Default `QStandardPaths::CacheLocation`: `index.json`, `categories.json`, `details/<UID>.json`, `downloads/<UID>.zip`; catalog considered stale after 24 h (`kMaxAgeMs` in `addonindex.h`), and a failed refresh keeps the cached catalog. No dedicated `images/` dir: image URLs come from the cached details JSON and are loaded by QML with an app-icon fallback. `XDG_CACHE_HOME` relocates this tree. |
-| `~/.local/state/mmoam/` | `ttc.log` (TTC updater log) and `ttc-heartbeat` (touched when mmoam opens; persistent-mode auto-off stops the service after `ttcAutoOffHours` without activity). `MMOAM_STATE_DIR` overrides the directory. |
+| `~/.local/state/mmoam/` | `mmoam.log` (application log, one line per event, rotating at 1 MB and keeping `mmoam.log.1` / `mmoam.log.2`), `ttc.log` (TTC updater log), `installer.log` (per-run install results) and `ttc-heartbeat` (touched when mmoam opens; persistent-mode auto-off stops the service after `ttcAutoOffHours` without activity). `MMOAM_STATE_DIR` overrides the directory; see §7 for the full resolution order. |
 | `<backupDir>/savedvars/<epoch-ms>/` | Whole `SavedVariables/`, `AddOnSettings.txt`, `manifest.json` (UTC time, server, owning add-ons, unmapped files). |
 | `<backupDir>/addons/<epoch-ms>/` | Backed-up folders plus `manifest.json` (UID, folders, kind, UTC time). |
 
@@ -283,6 +285,21 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 
 ## 7. Conventions / gotchas for agents
 
+- **Logging** (`src/logging.{h,cpp}`): `logging::install()` is called first in
+  `main.cpp` (and in the `--ttc-headless` branch) and installs a Qt message
+  handler. Use the declared categories with `qCInfo` / `qCWarning` /
+  `qCCritical` / `qCDebug`: `mmoam.app`, `mmoam.addons`, `mmoam.installer`,
+  `mmoam.backup`, `mmoam.http`, `mmoam.ttc`, `mmoam.ui`. The line format is
+  `2026-12-20 14:31:02.123 [WARN] mmoam.ttc: message`. Info/warning/critical
+  are always written; debug lines need `MMOAM_DEBUG=1`. The handler is
+  thread-safe (one `QMutex`), never logs from inside itself, and mirrors to
+  stderr only when stderr is a terminal.
+  The **state directory** (logs, `ttc.log`, `installer.log`, `ttc-heartbeat`)
+  resolves in this order: `$MMOAM_STATE_DIR` → the executable's own directory
+  when a file named `portable` sits next to the executable (portable mode) →
+  the platform default (`~/.local/state/mmoam` on Linux/macOS,
+  `%LOCALAPPDATA%/mmoam` on Windows). `logging::stateDir()` is the single
+  source of truth — do not re-derive it.
 - Follow `~/.agents/skills/omarchy-make-app/SKILL.md`: C++ for logic and QML
   for layout; Qt properties with `NOTIFY`; async work holding a
   `QEventLoopLocker` so the window cannot quit mid-job; `QSaveFile` for atomic

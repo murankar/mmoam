@@ -2,6 +2,7 @@
 
 #include "backupmanager.h"
 #include "httpclient.h"
+#include "logging.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -68,9 +69,9 @@ TtcManager::TtcManager(const QString &configDir, const QString &stateDir, QObjec
     const QString configFromEnv = qEnvironmentVariable("MMOAM_CONFIG_DIR");
     const QString defaultConfig = configFromEnv.isEmpty() ? QDir::homePath() + "/.config/mmoam" : configFromEnv;
     m_configDir = QDir::cleanPath(configDir.isEmpty() ? defaultConfig : configDir);
-    const QString stateFromEnv = qEnvironmentVariable("MMOAM_STATE_DIR");
-    const QString defaultState = stateFromEnv.isEmpty() ? QDir::homePath() + "/.local/state/mmoam" : stateFromEnv;
-    m_stateDir = QDir::cleanPath(stateDir.isEmpty() ? defaultState : stateDir);
+    // The state directory is resolved by the shared helper, so the TTC log
+    // lands where the rest of the app's state lives.
+    m_stateDir = QDir::cleanPath(stateDir.isEmpty() ? logging::stateDir() : stateDir);
 
     m_intervalTimer.setSingleShot(false);
     connect(&m_intervalTimer, &QTimer::timeout, this, [this] { runOnce(); });
@@ -187,6 +188,13 @@ void TtcManager::log(const QString &level, const QString &message) {
         file.write("\n");
         file.close();
     }
+    // The same event in the main log, so one pasted file shows the whole run.
+    if (level == QLatin1String("WARN"))
+        qCWarning(logging::ttc) << message;
+    else if (level == QLatin1String("ERROR"))
+        qCCritical(logging::ttc) << message;
+    else
+        qCInfo(logging::ttc) << message;
     QStringList lines = m_logText.isEmpty() ? QStringList() : m_logText.split(QLatin1Char('\n'));
     lines.append(line);
     if (lines.size() > kMaxLogLines)

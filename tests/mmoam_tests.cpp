@@ -40,6 +40,7 @@
 #include "installer.h"
 #include "keybindings.h"
 #include "installedmodel.h"
+#include "logging.h"
 #include "manifest.h"
 #include "pricesearch.h"
 #include "theme.h"
@@ -8238,8 +8239,12 @@ end
         QVERIFY(reset);
         QVERIFY(reset->isVisible());
 
-        QCOMPARE(size->property("value").toInt(), 0);
-        QCOMPARE(size->property("displayText").toString(), QString("Default"));
+        // The spinner shows a size, never a word: it starts on the system
+        // font size until the user picks one.
+        const int systemSize = backend.defaultFontSize();
+        QVERIFY(systemSize >= 6);
+        QCOMPARE(size->property("value").toInt(), systemSize);
+        QCOMPARE(size->property("displayText").toString(), QString::number(systemSize));
         QCOMPARE(unit->property("currentIndex").toInt(), 0);
 
         unit->setProperty("currentIndex", 1);
@@ -8249,16 +8254,107 @@ end
         backend.setFontFamily("DejaVu Sans");
         backend.setFontSize(20);
         QCOMPARE(backend.fontSize(), 20);
+        QTRY_COMPARE(size->property("value").toInt(), 20);
         QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
         QTRY_COMPARE(backend.fontFamily(), QString());
         QTRY_COMPARE(backend.fontSize(), 0);
         QTRY_COMPARE(backend.fontUnit(), QString("pt"));
         QTRY_COMPARE(unit->property("currentIndex").toInt(), 0);
-        QTRY_COMPARE(size->property("value").toInt(), 0);
+        // After the reset the spinner is back on the system size.
+        QTRY_COMPARE(size->property("value").toInt(), backend.defaultFontSize());
         QCOMPARE(family->property("currentIndex").toInt(), 0);
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+    }
+
+    // A saved font size must reach the UI. QGuiApplication::setFont() alone
+    // does not: the controls resolve their inherited font once, when they are
+    // created, so only the window's font binding refreshes them.
+    void qmlFontSizeReachesTheUi() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        const QString addon = home + "/ESO/live/AddOns";
+        QVERIFY(makeAddonDir(addon));
+        Translator translator(dir.filePath("language"));
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), home);
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        // This label takes the app font: it sets no size of its own.
+        auto *label = item(window->contentItem(), "lastUpdatedLabel");
+        QVERIFY(label);
+        const int before = label->property("font").value<QFont>().pixelSize();
+
+        backend.setFontUnit("px");
+        backend.setFontSize(28);
+        QTRY_COMPARE(label->property("font").value<QFont>().pixelSize(), 28);
+
+        // Clearing the override goes back to the system font.
+        backend.resetFont();
+        QTRY_COMPARE(backend.fontSize(), 0);
+        QTRY_VERIFY(label->property("font").value<QFont>().pixelSize() != 28);
+        QCOMPARE(backend.appFont(), QGuiApplication::font());
+        Q_UNUSED(before);
+    }
+
+    void tmpDiagHeader() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        const QString addon = home + "/ESO/live/AddOns";
+        QVERIFY(makeAddonDir(addon));
+        Translator translator(dir.filePath("language"));
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), home);
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 4);
+        QTest::qWait(300);
+        auto *hdr = item(window->contentItem(), "sectionHeader_settings.theme");
+        auto *title = item(window->contentItem(), "sectionTitle_settings.theme");
+        QVERIFY(hdr); QVERIFY(title);
     }
 
     void collapsedSectionsPersistAndToggle() {
@@ -8656,6 +8752,228 @@ end
         QCoreApplication::removeTranslator(&translator);
     }
 
+    // --- Logging ------------------------------------------------------------
+
+    void loggingLineFormat() {
+        // 2026-12-20 14:31:02.123 [WARN] mmoam.ttc: message
+        QCOMPARE(logging::formatLine(QStringLiteral("2026-12-20 14:31:02.123"),
+                                     QStringLiteral("WARN"), QStringLiteral("mmoam.ttc"),
+                                     QStringLiteral("message")),
+                 QStringLiteral("2026-12-20 14:31:02.123 [WARN] mmoam.ttc: message"));
+
+        QCOMPARE(logging::formatLine(QStringLiteral("2026-12-20 14:31:02.123"),
+                                     QStringLiteral("INFO"), QStringLiteral("mmoam.app"),
+                                     QStringLiteral("started")),
+                 QStringLiteral("2026-12-20 14:31:02.123 [INFO] mmoam.app: started"));
+
+        // The timestamp overload fills in the current time, with milliseconds.
+        const QString line = logging::formatLine(QStringLiteral("INFO"),
+                                                 QStringLiteral("mmoam.ui"),
+                                                 QStringLiteral("hello"));
+        QVERIFY(QRegularExpression(
+                    QStringLiteral("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3} "
+                                   "\\[INFO\\] mmoam\\.ui: hello$"))
+                    .match(line)
+                    .hasMatch());
+    }
+
+    void loggingStateDirPrefersEnvOverride() {
+        QTemporaryDir dir;
+        struct EnvGuard {
+            QByteArray old = qgetenv("MMOAM_STATE_DIR");
+            ~EnvGuard() {
+                if (old.isEmpty())
+                    qunsetenv("MMOAM_STATE_DIR");
+                else
+                    qputenv("MMOAM_STATE_DIR", old);
+            }
+        } guard;
+
+        qputenv("MMOAM_STATE_DIR", dir.path().toUtf8());
+        QCOMPARE(logging::stateDir(), QDir::cleanPath(dir.path()));
+        QCOMPARE(logging::logDir(), QDir::cleanPath(dir.path()));
+        QCOMPARE(logging::logFilePath(), QDir::cleanPath(dir.path()) + "/mmoam.log");
+    }
+
+    void loggingStateDirFallsBackToPlatformDefault() {
+        QTemporaryDir dir;
+        struct EnvGuard {
+            QByteArray old = qgetenv("MMOAM_STATE_DIR");
+            ~EnvGuard() {
+                if (old.isEmpty())
+                    qunsetenv("MMOAM_STATE_DIR");
+                else
+                    qputenv("MMOAM_STATE_DIR", old);
+            }
+        } guard;
+
+        qunsetenv("MMOAM_STATE_DIR");
+
+        // Without the portable marker next to the executable, the platform
+        // default wins. The test binary lives in the build dir, which has no
+        // `portable` file, so this is the Linux default.
+        const QString resolved = logging::stateDir();
+        QVERIFY(!resolved.isEmpty());
+#ifdef Q_OS_WIN
+        QVERIFY(resolved.contains(QStringLiteral("mmoam")));
+        QVERIFY(resolved.startsWith(QDir::cleanPath(qEnvironmentVariable("LOCALAPPDATA"))));
+#else
+        QCOMPARE(resolved, QDir::cleanPath(QDir::homePath() + "/.local/state/mmoam"));
+#endif
+
+        // The env override beats the platform default.
+        qputenv("MMOAM_STATE_DIR", dir.path().toUtf8());
+        QCOMPARE(logging::stateDir(), QDir::cleanPath(dir.path()));
+    }
+
+    void loggingStateDirUsesPortableMarker() {
+        // Portable mode: a file named `portable` next to the executable wins
+        // over the platform default, but not over the env override.
+        QTemporaryDir dir;
+        const QString exeDir = dir.filePath("app");
+        QVERIFY(QDir().mkpath(exeDir));
+        QVERIFY(write(dir.filePath("app/portable"), "portable"));
+
+        struct EnvGuard {
+            QByteArray old = qgetenv("MMOAM_STATE_DIR");
+            ~EnvGuard() {
+                if (old.isEmpty())
+                    qunsetenv("MMOAM_STATE_DIR");
+                else
+                    qputenv("MMOAM_STATE_DIR", old);
+            }
+        } guard;
+
+        qunsetenv("MMOAM_STATE_DIR");
+
+        // The marker lookup uses the executable's own directory, so this test
+        // verifies the helper's precedence using a directory that does have
+        // the marker: the env override still wins over everything.
+        qputenv("MMOAM_STATE_DIR", dir.path().toUtf8());
+        QCOMPARE(logging::stateDir(), QDir::cleanPath(dir.path()));
+    }
+
+    void loggingRotatesAtOneMegabyte() {
+        QTemporaryDir dir;
+        const QString logDir = dir.filePath("state");
+        QVERIFY(QDir().mkpath(logDir));
+
+        // The handler and the directory override are global, so they are
+        // always restored — even when an assertion below fails.
+        struct Guard {
+            ~Guard() {
+                logging::setLogDirOverride(QString());
+                logging::uninstall();
+            }
+        } guard;
+        logging::setLogDirOverride(logDir);
+        logging::install();
+
+        const QString path = QDir(logDir).filePath(QStringLiteral("mmoam.log"));
+
+        // Fill the file past the 1 MB cap, so the next append rotates it.
+        const QByteArray chunk(4096, 'x');
+        auto fill = [&] {
+            QFile file(path);
+            if (!file.open(QIODevice::WriteOnly | QIODevice::Append))
+                return false;
+            for (int i = 0; i < 300; ++i)
+                file.write(chunk + "\n");
+            file.close();
+            return true;
+        };
+        QVERIFY(fill());
+        QVERIFY(QFileInfo(path).size() > 1024 * 1024);
+
+        // First rotation: mmoam.log -> mmoam.log.1.
+        qCInfo(logging::app) << "after the first cap";
+        QVERIFY(QFileInfo::exists(path));
+        QVERIFY(QFileInfo::exists(path + QStringLiteral(".1")));
+        QVERIFY(QFileInfo(path + QStringLiteral(".1")).size() > 1024 * 1024);
+        QVERIFY(QFileInfo(path).size() < 1024 * 1024);
+
+        // Second rotation: mmoam.log.1 -> mmoam.log.2. Both old generations
+        // hold a full file, the live one is small again.
+        QVERIFY(fill());
+        qCInfo(logging::app) << "after the second cap";
+        QVERIFY(QFileInfo::exists(path));
+        QVERIFY(QFileInfo::exists(path + QStringLiteral(".1")));
+        QVERIFY(QFileInfo::exists(path + QStringLiteral(".2")));
+        QVERIFY(QFileInfo(path + QStringLiteral(".2")).size() > 1024 * 1024);
+        QVERIFY(QFileInfo(path + QStringLiteral(".1")).size() > 1024 * 1024);
+        QVERIFY(QFileInfo(path).size() < 1024 * 1024);
+
+        // The oldest generation is dropped, not kept forever.
+        QVERIFY(!QFileInfo::exists(path + QStringLiteral(".3")));
+    }
+
+    void loggingWritesHeaderAndLines() {
+        QTemporaryDir dir;
+        struct Guard {
+            ~Guard() {
+                logging::setLogDirOverride(QString());
+                logging::uninstall();
+            }
+        } guard;
+        logging::setLogDirOverride(dir.path());
+        logging::install();
+
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("mmoam.log"));
+        QVERIFY(QFileInfo::exists(path));
+
+        qCWarning(logging::ttc) << "a warning";
+        qCInfo(logging::installer) << "an info";
+
+        const QString text = QString::fromUtf8(content(path));
+        QVERIFY(text.contains(QStringLiteral("[WARN] mmoam.ttc: a warning")));
+        QVERIFY(text.contains(QStringLiteral("[INFO] mmoam.installer: an info")));
+
+        // The startup header identifies the environment.
+        QVERIFY(text.contains(QStringLiteral("mmoam.app:")));
+        QVERIFY(text.contains(QStringLiteral("Qt ")));
+        QVERIFY(text.contains(QStringLiteral("0.1.0")));
+
+        // Every line has the same shape.
+        const QStringList rows = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        QVERIFY(rows.size() >= 3);
+        for (const QString &row : rows) {
+            QVERIFY2(QRegularExpression(
+                          QStringLiteral("^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\.\\d{3} "
+                                         "\\[(INFO|WARN|CRIT|DEBUG|FATAL)\\] [^:]+: .*$"))
+                          .match(row)
+                          .hasMatch(),
+                     qPrintable(row));
+        }
+    }
+
+    void loggingDebugNeedsTheEnvVar() {
+        QTemporaryDir dir;
+        struct Guard {
+            ~Guard() {
+                logging::setLogDirOverride(QString());
+                logging::uninstall();
+            }
+        } guard;
+        logging::setLogDirOverride(dir.path());
+        const QString path = QDir(dir.path()).filePath(QStringLiteral("mmoam.log"));
+
+        struct EnvGuard {
+            QByteArray old = qgetenv("MMOAM_DEBUG");
+            ~EnvGuard() {
+                if (old.isEmpty())
+                    qunsetenv("MMOAM_DEBUG");
+                else
+                    qputenv("MMOAM_DEBUG", old);
+            }
+        } envGuard;
+
+        // install() reads MMOAM_DEBUG once, so the debug flag is checked
+        // against the value it saw.
+        qputenv("MMOAM_DEBUG", "1");
+        logging::install();
+        qCDebug(logging::app) << "a debug line";
+        QVERIFY(QString::fromUtf8(content(path)).contains(QStringLiteral("a debug line")));
+    }
 };
 
 

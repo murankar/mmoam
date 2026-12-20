@@ -133,7 +133,10 @@ Item {
             Button {
                 id: refreshButton
                 objectName: "refreshButton"
-                Layout.preferredWidth: 84
+                // Let the button size itself from its label: a fixed width
+                // clipped the word to "Ref...".
+                Layout.minimumWidth: 96
+                Layout.preferredWidth: Math.max(implicitWidth, 96)
                 text: qsTr("Refresh")
                 enabled: !addonIndex.refreshing
                 focusPolicy: Qt.NoFocus

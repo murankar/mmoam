@@ -18,6 +18,12 @@ ApplicationWindow {
     Material.background: theme.background
     Material.foreground: theme.foreground
 
+    // The window's font is bound to the backend's resolved font, so a saved
+    // font size takes effect at once. Setting QGuiApplication's font alone
+    // would not: the controls resolve their inherited font only once, when
+    // they are created, and never look at the app font again.
+    font: backend.appFont
+
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     readonly property bool dependencyDialogOpen: dependencyDialog.opened
     readonly property var sectionModel: [
@@ -129,8 +135,8 @@ ApplicationWindow {
         function onServerDirChanged() { serverCombo.currentIndex = win.serverIndexFor(backend.serverDir) }
         function onPtsEnabledChanged() { ptsEnabledSwitch.checked = backend.ptsEnabled }
         // Keep the font controls in step after a reset or an external change.
+        // The size spin keeps its own binding, so it follows the backend.
         function onFontFamilyChanged() { fontFamilyCombo.currentIndex = win.fontFamilyIndex(backend.fontFamily) }
-        function onFontSizeChanged() { fontSizeSpin.value = backend.fontSize }
         function onFontUnitChanged() { fontUnitCombo.currentIndex = backend.fontUnit === "px" ? 1 : 0 }
     }
 
@@ -434,7 +440,7 @@ ApplicationWindow {
                                         id: customThemeResetButton
                                         objectName: "customThemeResetButton"
                                         visible: backend.customThemeEnabled
-                                        text: qsTr("Reset to Omarchy theme")
+                                        text: qsTr("Reset to system default")
                                         focusPolicy: Qt.NoFocus
                                         Material.roundedScale: theme.radius
                                         onClicked: backend.resetCustomTheme()
@@ -589,26 +595,26 @@ ApplicationWindow {
                                                 objectName: "fontSizeSpin"
                                                 Layout.preferredWidth: 128
                                                 Layout.minimumWidth: 110
-                                                from: 0
+                                                // The spinner always shows a size, never a word: it
+                                                // starts on the system font size and only an
+                                                // explicit choice becomes an override.
+                                                from: 6
                                                 to: 72
                                                 editable: true
                                                 textFromValue: function (value) {
-                                                    return value === 0 ? qsTr("Default") : String(value)
+                                                    return String(value)
                                                 }
                                                 valueFromText: function (text) {
-                                                    if (text === qsTr("Default")) return 0
                                                     const parsed = parseInt(text, 10)
-                                                    if (isNaN(parsed) || parsed <= 0) return 0
+                                                    if (isNaN(parsed)) return fontSizeSpin.value
                                                     return Math.max(6, Math.min(72, parsed))
                                                 }
-                                                value: backend.fontSize
+                                                value: backend.fontSize > 0 ? backend.fontSize : backend.defaultFontSize
                                                 Material.roundedScale: theme.radius
                                                 onValueModified: {
-                                                    // 1..5 are not valid overrides; snap them up to 6.
-                                                    const snapped = value > 0 && value < 6 ? 6 : value
-                                                    if (snapped !== value)
-                                                        fontSizeSpin.value = snapped
-                                                    backend.fontSize = snapped
+                                                    // The spin never goes below 6, so the value is
+                                                    // always a valid override.
+                                                    backend.fontSize = value
                                                 }
                                             }
                                         }

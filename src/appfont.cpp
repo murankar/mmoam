@@ -2,14 +2,24 @@
 
 #include <QFont>
 #include <QGuiApplication>
+#include <QScreen>
+#include <QtMath>
 
 namespace appfont {
+namespace {
 
-void apply(const QString &family, int size, const QString &unit) {
-    // Capture the startup font once so clearing the override restores the
-    // real defaults instead of the previously applied override.
+// The font the app started with: the system font before any override. It is
+// captured once so clearing the override restores the real defaults instead
+// of the previously applied override.
+const QFont &systemFont() {
     static const QFont defaults = QGuiApplication::font();
-    QFont font = defaults;
+    return defaults;
+}
+
+} // namespace
+
+QFont resolve(const QString &family, int size, const QString &unit) {
+    QFont font = systemFont();
     if (!family.isEmpty())
         font.setFamily(family);
     if (size > 0) {
@@ -18,7 +28,30 @@ void apply(const QString &family, int size, const QString &unit) {
         else
             font.setPointSizeF(size);
     }
-    QGuiApplication::setFont(font);
+    return font;
+}
+
+void apply(const QString &family, int size, const QString &unit) {
+    QGuiApplication::setFont(resolve(family, size, unit));
+}
+
+QFont effective() {
+    return QGuiApplication::font();
+}
+
+int defaultSize(const QString &unit) {
+    const QFont font = systemFont();
+    if (unit == QLatin1String("px")) {
+        // A point-size system font has no pixel size yet; convert it so the
+        // spinner can show a number in the unit the user picked.
+        if (font.pixelSize() > 0)
+            return font.pixelSize();
+        const qreal ratio = QGuiApplication::primaryScreen() ? QGuiApplication::primaryScreen()->devicePixelRatio() : 1.0;
+        return qRound(font.pointSizeF() * ratio);
+    }
+    if (font.pointSizeF() > 0.0)
+        return qRound(font.pointSizeF());
+    return font.pixelSize();
 }
 
 } // namespace appfont

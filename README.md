@@ -410,9 +410,15 @@ enabled per user with `systemctl --user`, no sudo.
 | --- | --- |
 | `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`/`pts`), `setupComplete`, `ptsEnabled` (off by default) and the PTS dialog defaults `ptsCopyDefault` (`copy`/`skip`/empty) and `ptsSwitchDefault` (`switch`/`stay`/empty), written as soon as a dialog's permanent-choice box is ticked. TTC keys: `ttcMode` (`off`/`whileOpen`/`persistent`), `ttcIntervalSeconds` (default 21600 = 6 h, clamped 900–86400), `ttcAutoOffHours` (default 6, 0 = never) and `ttcRegion` (`na`/`eu`/`both`). Written atomically; the rest is applied only on Save. |
 | `~/.cache/mmoam/` | `index.json`, `categories.json`, `details/<UID>.json` and `downloads/<UID>.zip`; the catalog is considered stale after 24 hours. |
+| `~/.local/state/mmoam/mmoam.log` | Application log: one line per event (`2026-12-20 14:31:02.123 [WARN] mmoam.ttc: message`). It rotates at 1 MB and keeps two older generations (`mmoam.log.1`, `mmoam.log.2`). Set `MMOAM_DEBUG=1` to also record debug lines. |
 | `~/.local/state/mmoam/ttc.log` | TTC updater log; its sibling `ttc-heartbeat` records the last time mmoam was open so persistent mode can auto-off after `ttcAutoOffHours` without activity. |
 | `<backupDir>/savedvars/<epoch-ms>/` | `SavedVariables/` (the whole tree), `AddOnSettings.txt` and `manifest.json` with the UTC time, server directory, owning add-ons and unmapped files. |
 | `<backupDir>/addons/<epoch-ms>/` | The backed-up `<folder>/` trees plus `manifest.json` with UID, folders, kind (`update` or `remove`) and UTC time. |
+
+The state directory above is `MMOAM_STATE_DIR` when that variable is set, and
+the executable's own directory when a file named `portable` sits next to the
+executable (portable mode). On Windows the default is
+`%LOCALAPPDATA%\mmoam`.
 
 A refresh failure keeps the cached catalog and shows the error in the window.
 A snapshot made immediately before a restore is labelled `pre-restore`, so a

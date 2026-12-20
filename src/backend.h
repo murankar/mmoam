@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFont>
 #include <QJsonObject>
 #include <QObject>
 #include <QString>
@@ -27,6 +28,12 @@ class Backend : public QObject {
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY fontFamilyChanged)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
     Q_PROPERTY(QString fontUnit READ fontUnit WRITE setFontUnit NOTIFY fontUnitChanged)
+    // The font the UI must use. QML binds the window's font to this, because
+    // QGuiApplication::setFont() does not refresh already-created items.
+    Q_PROPERTY(QFont appFont READ appFont NOTIFY appFontChanged)
+    // The unmodified system font size, in the unit the user picked: what the
+    // Font size spinner starts on, so it never shows a word.
+    Q_PROPERTY(int defaultFontSize READ defaultFontSize NOTIFY defaultFontSizeChanged)
     Q_PROPERTY(QVariantMap collapsedSections READ collapsedSections NOTIFY collapsedSectionsChanged)
 
 public:
@@ -48,6 +55,8 @@ public:
     QString fontFamily() const { return m_fontFamily; }
     int fontSize() const { return m_fontSize; }
     QString fontUnit() const { return m_fontUnit; }
+    QFont appFont() const;
+    int defaultFontSize() const;
     QVariantMap collapsedSections() const { return m_collapsedSections.toVariantMap(); }
 
     void setAddonDir(const QString &dir);
@@ -106,6 +115,8 @@ signals:
     void fontFamilyChanged();
     void fontSizeChanged();
     void fontUnitChanged();
+    void appFontChanged();
+    void defaultFontSizeChanged();
     void collapsedSectionsChanged();
 
 private:
@@ -118,6 +129,8 @@ private:
     void persistCustomTheme();
     void persistFont();
     void persistCollapsedSections();
+    // Recomputes the font the UI must use and tells QML about it.
+    void refreshAppFont();
     bool switchToPtsFolder(bool quiet);
     void applyPtsSwitchRule();
 
@@ -137,6 +150,8 @@ private:
     QString m_fontFamily;
     int m_fontSize = 0;
     QString m_fontUnit = QStringLiteral("pt");
+    // The resolved font the UI uses; QML binds the window's font to it.
+    QFont m_appFont;
     QJsonObject m_collapsedSections;
     QVariantList m_candidates;
     QString m_statusMessage;

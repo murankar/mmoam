@@ -25,6 +25,7 @@
 #include "installer.h"
 #include "installedmodel.h"
 #include "keybindings.h"
+#include "logging.h"
 #include "portalfilepicker.h"
 #include "pricesearch.h"
 #include "theme.h"
@@ -69,6 +70,9 @@ int main(int argc, char *argv[]) {
         if (argument == "--ttc-headless") {
             QCoreApplication app(argc, argv);
             app.setApplicationName("mmoam");
+            app.setApplicationVersion(QString::fromLatin1(kVersion));
+            // Installed before the TTC updater logs anything.
+            logging::install();
             TtcManager ttc;
             if (!ttc.prepareHeadless()) return 0;
             return app.exec();
@@ -78,6 +82,11 @@ int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName("mmoam");
     app.setApplicationVersion(QString::fromLatin1(kVersion));
+
+    // First thing after the application exists, so everything logged later
+    // (including Qt's own warnings) lands in mmoam.log.
+    logging::install();
+    qCInfo(logging::app) << "starting" << kVersion << "on" << QGuiApplication::platformName();
 
     // Matches the window to mmoam.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
@@ -94,6 +103,8 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+    qCInfo(logging::app) << "addon dir:" << backend.addonDir() << "backup dir:" << backend.backupDir()
+                          << "server:" << backend.serverDir();
     theme.setCustomTheme(backend.customThemeEnabled(), backend.customTheme());
     const auto applyCustomTheme = [&] { theme.setCustomTheme(backend.customThemeEnabled(), backend.customTheme()); };
     QObject::connect(&backend, &Backend::customThemeEnabledChanged, &theme, applyCustomTheme);
@@ -102,10 +113,9 @@ int main(int argc, char *argv[]) {
         appfont::apply(backend.fontFamily(), backend.fontSize(), backend.fontUnit());
     };
     applyFont();
-    QObject::connect(&backend, &Backend::fontFamilyChanged, &backend, applyFont);
-    QObject::connect(&backend, &Backend::fontSizeChanged, &backend, applyFont);
-    QObject::connect(&backend, &Backend::fontUnitChanged, &backend, applyFont);
-    KeyBindings keyBindings;
+    // The app font follows the resolved one, so the window and QGuiApplication
+    // never disagree about the size the user picked.
+    QObject::connect(&backend, &Backend::appFontChanged, &backend, applyFont);    KeyBindings keyBindings;
     AddonIndex addonIndex;
     AddonDetails addonDetails(&addonIndex, &translator);
     Installer installer(&addonIndex);
@@ -263,8 +273,9 @@ int main(int argc, char *argv[]) {
         }
         const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
         QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [&engine, shot] {
-            if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
+            if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst())) {
                 window->grabWindow().save(shot);
+            }
             QCoreApplication::quit();
         });
     }

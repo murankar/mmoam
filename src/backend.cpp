@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include "appfont.h"
 #include "backup.h"
 #include "filepicker.h"
 
@@ -89,6 +90,8 @@ Backend::Backend(const QString &configDir, const QString &homeDir, QObject *pare
       m_configDir(QDir::cleanPath(configDir.isEmpty() ? defaultConfigDir() : configDir)),
       m_homeDir(QDir::cleanPath(homeDir.isEmpty() ? QDir::homePath() : homeDir)) {
     loadSettings();
+    // The font the UI starts with, so QML can bind to it right away.
+    m_appFont = appfont::resolve(m_fontFamily, m_fontSize, m_fontUnit);
     // Found locations are offered in Settings; none is ever applied silently.
     detectEsoDirs();
 }
@@ -228,12 +231,21 @@ void Backend::persistCustomTheme() {
     file.commit();
 }
 
+QFont Backend::appFont() const {
+    return m_appFont;
+}
+
+int Backend::defaultFontSize() const {
+    return appfont::defaultSize(m_fontUnit);
+}
+
 void Backend::setFontFamily(const QString &family) {
     if (m_fontFamily == family)
         return;
     m_fontFamily = family;
     persistFont();
     emit fontFamilyChanged();
+    refreshAppFont();
 }
 
 void Backend::setFontSize(int size) {
@@ -243,6 +255,7 @@ void Backend::setFontSize(int size) {
     m_fontSize = clamped;
     persistFont();
     emit fontSizeChanged();
+    refreshAppFont();
 }
 
 void Backend::setFontUnit(const QString &unit) {
@@ -252,6 +265,7 @@ void Backend::setFontUnit(const QString &unit) {
     m_fontUnit = normalized;
     persistFont();
     emit fontUnitChanged();
+    refreshAppFont();
 }
 
 void Backend::resetFont() {
@@ -270,6 +284,19 @@ void Backend::resetFont() {
         emit fontSizeChanged();
     if (unitChanged)
         emit fontUnitChanged();
+    refreshAppFont();
+}
+
+void Backend::refreshAppFont() {
+    // The font the UI must use: the system default with the user's choices
+    // on top. QML binds the window's font to it, because
+    // QGuiApplication::setFont() does not refresh the items that already
+    // resolved their inherited font.
+    const QFont font = appfont::resolve(m_fontFamily, m_fontSize, m_fontUnit);
+    if (m_appFont == font)
+        return;
+    m_appFont = font;
+    emit appFontChanged();
 }
 
 void Backend::persistFont() {

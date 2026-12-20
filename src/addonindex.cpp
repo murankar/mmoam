@@ -1,6 +1,7 @@
 #include "addonindex.h"
 
 #include "httpclient.h"
+#include "logging.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -227,6 +228,7 @@ void AddonIndex::refresh() {
     m_refreshing = true;
     emit refreshingChanged();
     setError(QString());
+    qCInfo(logging::addons) << "refreshing the catalog from" << m_baseUrl;
 
     // Shared by both replies: their callbacks outlive this function.
     struct Fetch {
@@ -247,6 +249,7 @@ void AddonIndex::refresh() {
         emit refreshingChanged();
         if (!fetch->failure.isEmpty()) {
             // Old data stays on screen; only the message changes.
+            qCWarning(logging::addons) << "the catalog refresh failed:" << fetch->failure;
             setError(tr("Could not refresh the add-on catalog. Showing cached data.") + QStringLiteral(" ")
                      + fetch->failure);
             setLoading(false);
