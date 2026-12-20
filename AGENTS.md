@@ -42,6 +42,7 @@ the checked-out code at HEAD.
 bin/build                       # cmake -S . -B build -DCMAKE_BUILD_TYPE=Release; cmake --build build
 bin/test                        # build + ctest, offscreen
 bin/test -V                     # show every Qt test function as it runs
+bin/package                     # build + cpack .deb and .rpm into build/packages/
 ./build/mmoam --ttc-headless    # TTC updater without a window/display (persistent service entry)
 systemctl --user status mmoam-ttc.service   # persistent TTC service state
 journalctl --user -u mmoam-ttc.service      # service logs; updater also logs to ~/.local/state/mmoam/ttc.log
@@ -51,12 +52,28 @@ makepkg -si                     # build + install (desktop needs a sudo password
 sudo pacman -R mmoam            # uninstall (-ns also removes unneeded deps)
 cmake --install build --prefix ~/.local   # try in the launcher before packaging
 [ -f build/install_manifest.txt ] && xargs rm -f < build/install_manifest.txt  # remove a ~/.local shadow after installing the package
+cpack -G DEB                    # Debian/Ubuntu package (from the build dir)
+cpack -G RPM                    # Fedora/openSUSE package (needs rpmbuild)
 ```
 
 - `qmllint` emits three harmless `Member "layoutDirection" not found on type
   "QQmlApplication"` warnings (`Main.qml`, `InstalledView.qml`,
   `BackupsView.qml`). They are documented/expected: Qt 6 resolves the property
   at runtime.
+- **CPack packaging** (`CMakeLists.txt`, after the `install()` rules): the
+  `install()` rules are the single source of truth for the file layout; the
+  DEB and RPM generators only repackage them. `include(CPack)` **must** stay
+  the last line of `CMakeLists.txt` — the module snapshots every `CPACK_*`
+  variable that exists at include time, so anything set afterwards is
+  silently ignored (this is how the first DEB attempt ended up with no
+  maintainer and no dependencies). `bin/package` builds and runs cpack for
+  both generators; it skips RPM when `rpmbuild` is missing, since CPackRPM
+  needs it to write the package. CPackDeb builds the `.deb` with `ar`/`tar`
+  alone, so it works without `dpkg`; `dpkg-shlibdeps` is only enabled when
+  `dpkg-deb` is present. The Debian/RPM dependency names in
+  `CPACK_DEBIAN_PACKAGE_DEPENDS` / `CPACK_RPM_PACKAGE_REQUIRES` are
+  best-effort per distro, derived from the PKGBUILD's `qt6-base`,
+  `qt6-declarative`, `qt6-svg`, `qt6-wayland` and `libarchive`.
 - Look harness — never launch the GUI window from an agent shell:
 
   ```sh
@@ -112,9 +129,11 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   entry, icon and TTC persistent-mode systemd user unit (installed to
   `${CMAKE_INSTALL_LIBDIR}/systemd/user`).
   `PKGBUILD` — Arch recipe (checkout is the source, `.makepkg/` is build dir).
-  `bin/build`, `bin/test` — dev scripts. `CMakeLists.txt`, `LICENSE`,
-  `README.md`, `.github/workflows/test.yml` (Arch container, unprivileged user,
-  `dbus-run-session`).
+  `CMakeLists.txt` also carries the CPack configuration for the DEB and RPM
+  packages (§3).
+  `bin/build`, `bin/test`, `bin/package` — dev scripts. `CMakeLists.txt`,
+  `LICENSE`, `README.md`, `.github/workflows/test.yml` (Arch container,
+  unprivileged user, `dbus-run-session`).
 
 ## 5. Features implemented (v1, ESO)
 
@@ -285,13 +304,14 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   WebClient page in the browser for a manual upload, or embed a web view (Qt
   WebEngine). Also re-check the price-table download endpoint after
   2026-12-20 (it returned HTTP 429 on 2026-12-19).
-- **Non-pacman packaging** (after the Arch recipe is stable; Arch/pacman is
-  the only supported format today). Priority order, once functionality is
-  confirmed: `.rpm` and `.deb` first (e.g. CMake CPack or nfpm), then Flatpak
-  — recommended for Bazzite and other immutable systems such as Silverblue,
-  Kinoite, Aurora and Bluefin — optionally AppImage as a universal fallback,
-  and Nix. On immutable systems, persistent TTC mode would run a systemd user
-  unit from `~/.config/systemd/user` with
+- **Non-pacman packaging**: **`.deb` and `.rpm` are done** — CMake CPack
+  builds both from the shared `install()` rules (§3); `bin/package` runs it.
+  The dependency names are best-effort per distro and still need a real
+  Debian/Ubuntu and Fedora/openSUSE test install. Still open, in the same
+  priority order: Flatpak — recommended for Bazzite and other immutable
+  systems such as Silverblue, Kinoite, Aurora and Bluefin — optionally
+  AppImage as a universal fallback, and Nix. On immutable systems, persistent
+  TTC mode would run a systemd user unit from `~/.config/systemd/user` with
   `ExecStart=flatpak run --command=mmoam <app-id> --ttc-headless`; the Flatpak
   needs filesystem access to the ESO AddOns path.
 - **Windows support**: the Qt 6/C++ core is portable; a port needs Windows ESO

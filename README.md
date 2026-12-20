@@ -4,17 +4,56 @@
 
 # MMO Addon Manager
 
-![Browse view with a sample add-on catalog](screenshot.png)
+![Browse view with a sample add-on catalog](docs/screenshots/browse.png)
 
-A small, keyboard-first Omarchy app for managing **The Elder Scrolls Online**
-add-ons: browse the mmoui catalog, install and update add-ons, resolve their
-dependencies, remove them with a backup, and take snapshots of your
-SavedVariables. Version 0.1.0.
+MMO Addon Manager (`mmoam`) is a small, keyboard-first desktop app for managing
+**The Elder Scrolls Online** add-ons. It browses the public mmoui catalog,
+installs and updates add-ons, resolves their dependencies, removes them with a
+backup, and snapshots your SavedVariables. It is a native Linux alternative to
+the existing ESO add-on managers, with a keyboard workflow.
+
+Highlights:
+
+- Browse the mmoui catalog with cached search, category and installed-state
+  filters, and install several add-ons at once.
+- Master–detail pane with the ESOUI image, metadata, a plain-text description
+  and a collapsible changelog; details are cached on disk, so they keep working
+  offline.
+- Update detection against mmoui's canonical version, with explicit per-add-on
+  and bulk updates — there are no auto-updates.
+- Transitive dependency resolution from each archive's manifest, with a
+  confirm/decline dialog before anything is moved into AddOns.
+- Backups of SavedVariables and of add-on folders, with a pre-restore safety
+  snapshot and rollback on failure.
+- Dependency-aware removal: add-ons needed by others cannot be removed, and
+  libraries left unused by a removal are offered up with a backed-up cleanup.
+- Every action has a key; every binding can be changed in Settings and is
+  listed in the Help view.
+- Follows Omarchy's light or dark palette, language and window rounding live.
 
 MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0.
 
 v1 is ESO-only. A World of Warcraft profile is planned as the second game; see
 [Roadmap](#roadmap).
+
+## Version
+
+**Current version: 0.1.0** — the first release.
+
+0.1.0 includes the milestone set marked **Done (M2–M8)** in the
+[Roadmap](#roadmap):
+
+- The window shell, the settings view and the first-launch setup gate.
+- Catalog browse and install, with add-on details panes.
+- The Installed view, with update detection against mmoui's `UIVersion`.
+- The dependency resolver, with a confirm/decline dialog before install.
+- SavedVariables and add-on backups, and restore with a safety snapshot.
+- The Help view, and customizable keybindings.
+- Dependency-aware removal, and optional PTS server support.
+- The native TTC price-table updater — work in progress; its section is greyed
+  out as **Coming soon** in the current UI (see [TTC](#ttc)).
+- Packaging for Arch (`.pkg.tar.zst`), Debian/Ubuntu (`.deb`) and
+  Fedora/openSUSE (`.rpm`), plus the documentation.
 
 ## Features
 
@@ -44,6 +83,8 @@ v1 is ESO-only. A World of Warcraft profile is planned as the second game; see
 
 ### Browse
 
+![Browse view with the mmoui add-on catalog](docs/screenshots/browse.png)
+
 Searches by name or author, filters by category and installed state, and
 selects several add-ons at once. `Space` toggles the current row, `Return`
 installs the selection, `Ctrl+R` refreshes the catalog. The right-hand details
@@ -58,9 +99,11 @@ dialog is answered.
 
 ### Installed
 
+![Installed add-ons](docs/screenshots/installed.png)
+
 Lists every folder in AddOns, merging folders that share one catalog `UIDir`.
-Add-ons installed by other managers (such as Minion) are tracked like any
-other: folders with no catalog UID appear as ordinary unknown-source rows with
+Add-ons installed by other managers are tracked like any other: folders with
+no catalog UID appear as ordinary unknown-source rows with
 no special indicator, and can be refreshed, updated and removed. "Updates
 only" narrows the list to releases that differ from mmoui's `UIVersion`. `U`
 updates the selected add-on, `Delete` asks before backing up and removing it,
@@ -71,7 +114,7 @@ shows only the local manifest's Description, with no image.
 
 ### Backups
 
-![Backups view](backups.png)
+![Backups view with dated snapshots](docs/screenshots/backups.png)
 
 Lists every dated snapshot under the chosen backup folder, newest first, with a
 type badge, a locale-formatted date and Restore/Delete actions. `B` takes a new
@@ -79,6 +122,8 @@ SavedVariables snapshot, `R` refreshes the list. Restore explains what will be
 replaced and which missing add-ons can be reinstalled before doing anything.
 
 ### Help
+
+![Help view with the keyboard shortcut table](docs/screenshots/help.png)
 
 The Help view has three read-only sections. **Keyboard shortcuts** is a table
 of every action and its current binding, grouped by scope (Global, Browse,
@@ -89,6 +134,8 @@ the SavedVariables folder and the chosen backup folder — each selectable, with
 a Copy button.
 
 ### Settings, About, shortcuts
+
+![Settings view with detected locations and key bindings](docs/screenshots/settings.png)
 
 Settings detects ESO folders under Steam/Wine locations (shown as **Live NA**
 for `live`, **Live EU** for `liveeu`, and **PTS** for `pts` once **Enable PTS**
@@ -111,6 +158,8 @@ a restart. The About view shows the attribution, version and a site link; `A`
 opens the About dialog. `?` opens the shortcut overlay. `7` opens the TTC view
 directly (also rebindable as *Go to TTC*). `--version` prints `mmoam 0.1.0` and
 `--help` prints usage; neither needs a display.
+
+![About view](docs/screenshots/about.png)
 
 ### TTC
 
@@ -181,7 +230,13 @@ left with no remaining dependent, a dialog offers **Remove them too** (each is
 backed up and removed through the same safe path) or **Keep them**. Every
 outcome, including a kept library, is explained in the status line.
 
-## Install on Arch / Omarchy
+## Installation
+
+The app is built and packaged from this checkout. There is no binary release
+and no AUR, Flathub or Nix package yet — pick the format that matches your
+distribution below.
+
+### Arch / Omarchy
 
 The PKGBUILD builds straight from this checkout — no tarball or AUR package is
 needed:
@@ -211,11 +266,74 @@ Uninstall with:
 sudo pacman -R mmoam        # add -ns to also remove unneeded dependencies
 ```
 
+### Debian / Ubuntu
+
+The `.deb` is built with CMake CPack from the same `install()` rules the Arch
+recipe uses, so the file layout is identical in all three formats.
+
+```sh
+bin/package                  # builds the app, then cpack DEB and RPM
+```
+
+The package lands in `build/packages/`:
+
+```sh
+sudo apt install ./build/packages/mmoam_0.1.0_amd64.deb
+```
+
+`cpack -G DEB` can also be run directly from the build directory. Building
+the `.deb` needs no extra tooling.
+
+### Fedora / openSUSE
+
+The `.rpm` comes from the same `bin/package` run and the same `install()` rules:
+
+```sh
+bin/package                  # builds the app, then cpack DEB and RPM
+```
+
+The package lands in `build/packages/`:
+
+```sh
+sudo dnf install ./build/packages/mmoam-0.1.0-1.x86_64.rpm
+```
+
+`cpack -G RPM` can also be run directly from the build directory. Building the
+`.rpm` needs `rpmbuild`; `bin/package` skips the RPM generator when `rpmbuild`
+is not installed. **This format is untested here** — the machine the app was
+developed on is Arch-based and has no `rpmbuild`, so the `.rpm` has not been
+installed on a real Fedora or openSUSE system yet.
+
+### Dependencies
+
+The package manager pulls the runtime dependencies in; you do not install them
+by hand.
+
+- **Arch / Omarchy** — `qt6-base`, `qt6-declarative`, `qt6-svg`,
+  `qt6-wayland`, `libarchive` (from the PKGBUILD's `depends`).
+- **Debian / Ubuntu** — the `.deb` declares a `Depends` on the Qt 6 runtime
+  libraries and `libarchive13`: `libqt6core6t64` (or `libqt6core6`),
+  `libqt6gui6`, `libqt6network6`, `libqt6qml6`, `libqt6quick6`,
+  `libqt6quickcontrols2-6`, `libqt6dbus6`, `libqt6svg6`, `libqt6wayland6` and
+  `libarchive13`.
+- **Fedora / openSUSE** — the `.rpm` declares `Requires` on `qt6-qtbase`,
+  `qt6-qtdeclarative`, `qt6-qtsvg`, `qt6-qtwayland` and `libarchive`.
+
+These distro package names are best-effort per distribution and may need
+adjusting for your release.
+
+### Not available yet
+
+Flatpak, AppImage and Nix packages are planned but do not exist yet — there is
+nothing to install from those channels at the moment. See
+[Roadmap](#roadmap) for the intended order.
+
 ## Development
 
 ```sh
 bin/build                  # cmake into build/, then make
 bin/test                   # build + ctest, offscreen
+bin/package                # build + cpack .deb and .rpm into build/packages/
 /usr/lib/qt6/bin/qmllint --unqualified disable src/*.qml
 cmake --install build --prefix ~/.local   # try it in the launcher
 ```
@@ -309,23 +427,24 @@ backed up before the saved folders are copied back.
   browse and install, add-on details panes, Installed view with update
   detection, dependency resolver, SavedVariables and add-on backups with
   restore, Help view, customizable keybindings, dependency-aware removal,
-  optional PTS server support, native TTC price-table updater, packaging and
-  docs.
+  optional PTS server support, native TTC price-table updater, packaging
+  (Arch, `.deb`, `.rpm`) and docs.
 - **World of Warcraft** as a second game profile alongside ESO.
 - **Enable/disable add-ons** by editing `AddOnSettings.txt` from the Installed
   view, instead of only installing and removing folders.
 - **KDE/GNOME theming:** outside Omarchy there is no theme file to follow, so
   the app uses its dark fallback palette with the `#FFD60A` accent; it does not
   read KDE or GNOME color schemes.
-- **Other distributions and package formats:** Arch/pacman stays the only
-  supported format for now. Once the functionality is confirmed working, the
-  order is `.rpm` and `.deb` first (e.g. via CMake CPack or nfpm), then
-  Flatpak — the recommended path for Bazzite and other immutable systems such
-  as Silverblue, Kinoite, Aurora and Bluefin — optionally AppImage as a
-  universal fallback, and Nix packages. On immutable systems, persistent TTC
-  mode would run a systemd user unit from `~/.config/systemd/user` whose
-  `ExecStart` is `flatpak run --command=mmoam <app-id> --ttc-headless`, and the
-  Flatpak needs filesystem access to the ESO AddOns path.
+- **Other distributions and package formats:** `.rpm` and `.deb` are done —
+  CMake CPack builds both from the same install rules as the Arch recipe (see
+  [Installation](#installation)); the dependency lists are
+  best-effort per distro. Next is Flatpak — the recommended path for Bazzite
+  and other immutable systems such as Silverblue, Kinoite, Aurora and
+  Bluefin — then optionally AppImage as a universal fallback, and Nix
+  packages. On immutable systems, persistent TTC mode would run a systemd user
+  unit from `~/.config/systemd/user` whose `ExecStart` is
+  `flatpak run --command=mmoam <app-id> --ttc-headless`, and the Flatpak
+  needs filesystem access to the ESO AddOns path.
 - **Windows support:** the Qt 6/C++ core is portable, but path detection
   (Documents\Elder Scrolls Online\live\AddOns, OneDrive-redirected folders),
   the TTC background service (Scheduled Task instead of systemd), packaging
