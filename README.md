@@ -130,18 +130,23 @@ The Help view has three read-only sections. **Keyboard shortcuts** is a table
 of every action and its current binding, grouped by scope (Global, Browse,
 Installed, Backups); it reads the same registry as Settings, so a rebind shows
 up immediately. **How removal works** states the rules below. **Paths** shows
-the detected AddOns folder, any other detected server, the typical Steam path,
-the SavedVariables folder and the chosen backup folder — each selectable, with
-a Copy button.
+the detected AddOns folder, any other detected server, the typical path for
+your platform, the SavedVariables folder and the chosen backup folder — each
+selectable, with a Copy button.
 
 ### Settings, About, shortcuts
 
 ![Settings view with detected locations and key bindings](docs/screenshots/settings.png)
 
-Settings detects ESO folders under Steam/Wine locations (shown as **Live NA**
-for `live`, **Live EU** for `liveeu`, and **PTS** for `pts` once **Enable PTS**
-is on; the switch is off by default), edits the AddOns, backup and server
-folders, and saves atomically. With **Enable PTS** on, the sibling `pts` folder
+Settings detects ESO folders (shown as **Live NA** for `live`, **Live EU** for
+`liveeu`, and **PTS** for `pts` once **Enable PTS** is on; the switch is off by
+default), edits the AddOns, backup and server folders, and saves atomically.
+On Linux the game runs through Steam/Proton, so the app looks in the Steam
+library roots (read from `libraryfolders.vdf`, so libraries on other disks are
+found too) and in a plain Wine `Documents` folder. On Windows the native
+install puts ESO in your **Documents** folder, so the app looks there —
+`<Documents>\Elder Scrolls Online\live\AddOns` — following the folder even when
+Windows has redirected it to OneDrive. With **Enable PTS** on, the sibling `pts` folder
 is offered in the server combo and `pts/AddOns`, `pts/SavedVariables` and
 `pts/AddOnSettings.txt` are managed exactly like `live`/`liveeu`; turning the
 switch off falls back to the `live` server folder. Until a permanent choice
@@ -505,10 +510,13 @@ backed up before the saved folders are copied back.
   `ExecStart` is
   `flatpak run --command=mmoam com.uritechlab.mmoam --ttc-headless`; the
   Flatpak needs filesystem access to the ESO AddOns path.
-- **Windows support:** the Qt 6/C++ core is portable, but path detection
-  (Documents\Elder Scrolls Online\live\AddOns, OneDrive-redirected folders),
-  the TTC background service (Scheduled Task instead of systemd), packaging
-  (MSI or portable zip) and CI would all need a Windows port.
+- **Windows support:** the Qt 6/C++ core is portable, and the app compiles and
+  starts on Windows. **ESO path detection is done**: on Windows the app looks
+  in the **Documents** known folder for
+  `Elder Scrolls Online\{live,liveeu,pts}\AddOns`, following the folder even
+  when Windows has redirected it to OneDrive. **Still to do**: the TTC
+  background service (Scheduled Task instead of systemd), packaging (MSI or
+  portable zip) and CI.
 
 ## Attribution and license
 

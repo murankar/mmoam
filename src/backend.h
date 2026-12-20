@@ -20,6 +20,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList candidates READ candidates NOTIFY candidatesChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
     Q_PROPERTY(QString savedVariablesDir READ savedVariablesDir NOTIFY addonDirChanged)
+    // The path the game usually keeps its add-ons in, for the Help view.
+    Q_PROPERTY(QString typicalEsoPath READ typicalEsoPath NOTIFY typicalEsoPathChanged)
     Q_PROPERTY(bool ptsEnabled READ ptsEnabled WRITE setPtsEnabled NOTIFY ptsEnabledChanged)
     Q_PROPERTY(QString ptsCopyDefault READ ptsCopyDefault NOTIFY ptsDefaultsChanged)
     Q_PROPERTY(QString ptsSwitchDefault READ ptsSwitchDefault NOTIFY ptsDefaultsChanged)
@@ -38,7 +40,12 @@ class Backend : public QObject {
 
 public:
     // Tests pass a temp config dir and a temp home, never the user's own.
-    explicit Backend(const QString &configDir = {}, const QString &homeDir = {}, QObject *parent = nullptr);
+    // documentsDir overrides the Documents known folder (Windows); leave it
+    // empty to use the real one. forceWindows makes the detection use the
+    // Windows rules on any platform, so the Windows layout can be tested
+    // on Linux.
+    explicit Backend(const QString &configDir = {}, const QString &homeDir = {}, QObject *parent = nullptr,
+                     const QString &documentsDir = {}, bool forceWindows = false);
 
     QString addonDir() const { return m_addonDir; }
     QString backupDir() const { return m_backupDir; }
@@ -47,6 +54,8 @@ public:
     QVariantList candidates() const { return m_candidates; }
     QString statusMessage() const { return m_statusMessage; }
     QString savedVariablesDir() const;
+    // The path the game usually keeps its add-ons in on this platform.
+    QString typicalEsoPath() const;
     bool ptsEnabled() const { return m_ptsEnabled; }
     QString ptsCopyDefault() const { return m_ptsCopyDefault; }
     QString ptsSwitchDefault() const { return m_ptsSwitchDefault; }
@@ -106,6 +115,7 @@ signals:
     void setupCompleteChanged();
     void candidatesChanged();
     void statusMessageChanged();
+    void typicalEsoPathChanged();
     void ptsEnabledChanged();
     void ptsDefaultsChanged();
     void ptsCopyRequested();
@@ -138,6 +148,13 @@ private:
 
     QString m_configDir;
     QString m_homeDir;
+    // The Documents known folder; empty means "ask the platform". On Windows
+    // this is where ESO installs itself, so it must be the known folder and
+    // not a guessed path: Documents can be redirected to OneDrive.
+    QString m_documentsDir;
+    // Forces the Windows detection rules; only the tests set this, so the
+    // Windows layout can be checked on any platform.
+    bool m_forceWindows = false;
     QString m_addonDir;
     QString m_backupDir;
     QString m_serverDir = QStringLiteral("live");

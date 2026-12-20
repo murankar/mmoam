@@ -2,6 +2,7 @@
 
 #include "appfont.h"
 #include "backup.h"
+#include "esolocator.h"
 #include "filepicker.h"
 
 #include <QClipboard>
@@ -16,31 +17,10 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QSet>
 #include <QStandardPaths>
 #include <QUrl>
 
 namespace {
-
-// Steam can keep its libraries on other disks; libraryfolders.vdf lists them
-// as simple `"path"    "/mnt/games"` entries. A leading `\\` is a Windows
-// separator the VDF escapes, so turn it into a slash.
-QStringList libraryFolders(const QStringList &steamapps) {
-    QStringList folders;
-    for (const QString &root : steamapps) {
-        QFile vdf(root + "/libraryfolders.vdf");
-        if (!vdf.open(QIODevice::ReadOnly))
-            continue;
-        const QString text = QString::fromUtf8(vdf.readAll());
-        static const QRegularExpression path("\"path\"\\s+\"([^\"]+)\"");
-        for (auto it = path.globalMatch(text); it.hasNext();) {
-            const QString folder = it.next().captured(1).replace("\\\\", "/");
-            if (!folder.isEmpty())
-                folders << folder + "/steamapps";
-        }
-    }
-    return folders;
-}
 
 QByteArray contentOf(const QString &path) {
     QFile file(path);
@@ -85,10 +65,13 @@ QString defaultConfigDir() {
 
 } // namespace
 
-Backend::Backend(const QString &configDir, const QString &homeDir, QObject *parent)
+Backend::Backend(const QString &configDir, const QString &homeDir, QObject *parent, const QString &documentsDir,
+                 bool forceWindows)
     : QObject(parent),
       m_configDir(QDir::cleanPath(configDir.isEmpty() ? defaultConfigDir() : configDir)),
-      m_homeDir(QDir::cleanPath(homeDir.isEmpty() ? QDir::homePath() : homeDir)) {
+      m_homeDir(QDir::cleanPath(homeDir.isEmpty() ? QDir::homePath() : homeDir)),
+      m_documentsDir(QDir::cleanPath(documentsDir)),
+      m_forceWindows(forceWindows) {
     loadSettings();
     // The font the UI starts with, so QML can bind to it right away.
     m_appFont = appfont::resolve(m_fontFamily, m_fontSize, m_fontUnit);
@@ -469,47 +452,27 @@ void Backend::setFilePicker(FilePicker *picker) {
 }
 
 QVariantList Backend::detectEsoDirs() {
-    QStringList steamapps;
-    const QStringList roots{m_homeDir + "/.local/share/Steam/steamapps", m_homeDir + "/.steam/steam/steamapps",
-                            m_homeDir + "/Steam/steamapps"};
-    for (const QString &root : roots)
-        if (QFileInfo(root).isDir())
-            steamapps << root;
+    // Windows and Unix keep their add-ons in different places: the native
+    // Windows install lives in the Documents known folder, the Unix one runs
+    // through Proton/Wine. The known folder is asked for by name, because
+    // Documents can be redirected to OneDrive.
+    QString documentsDir = m_documentsDir;
+    const bool windows = m_forceWindows || esolocator::isWindows();
+    if (documentsDir.isEmpty() && windows)
+        documentsDir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
 
-    QStringList libraries = steamapps;
-    libraries << libraryFolders(steamapps);
-    libraries.removeDuplicates();
-
-    QStringList esoBases;
-    // Proton uses "My Documents" on some prefixes and "Documents" on others;
-    // look for both so either layout is found. The user-facing typical path in
-    // Help shows the "Documents" form.
-    for (const char *leaf : {"My Documents/Elder Scrolls Online", "Documents/Elder Scrolls Online"}) {
-        const QString suffix = "/compatdata/306130/pfx/drive_c/users/steamuser/" + QString::fromLatin1(leaf);
-        for (const QString &library : libraries)
-            esoBases << library + suffix;
-    }
-    // A plain Wine install keeps its documents directly in the home folder.
-    esoBases << m_homeDir + "/Documents/Elder Scrolls Online";
+    const QVector<esolocator::Candidate> list =
+        esolocator::candidates(windows, m_homeDir, documentsDir, m_ptsEnabled);
 
     QVariantList found;
-    QSet<QString> seen;
-    QStringList servers{"live", "liveeu"};
-    // The PTS folder is only offered while the user manages PTS.
-    if (m_ptsEnabled)
-        servers << "pts";
-    for (const QString &base : esoBases) {
-        for (const QString &server : servers) {
-            const QString addonDir = base + "/" + server + "/AddOns";
-            if (!QFileInfo(addonDir).isDir() || seen.contains(addonDir))
-                continue;
-            seen.insert(addonDir);
-            QVariantMap candidate;
-            candidate.insert("label", serverLabel(server));
-            candidate.insert("addonDir", QDir::toNativeSeparators(addonDir));
-            candidate.insert("serverDir", server);
-            found << candidate;
-        }
+    for (const esolocator::Candidate &candidate : list) {
+        if (!QFileInfo(candidate.addonDir).isDir())
+            continue;
+        QVariantMap entry;
+        entry.insert("label", serverLabel(candidate.server));
+        entry.insert("addonDir", QDir::toNativeSeparators(candidate.addonDir));
+        entry.insert("serverDir", candidate.server);
+        found << entry;
     }
 
     m_candidates = found;
@@ -625,7 +588,23 @@ QString Backend::savedVariablesDir() const {
     if (m_addonDir.isEmpty())
         return QString();
     // ESO keeps SavedVariables beside AddOns, directly inside the server dir.
-    return QDir::cleanPath(m_addonDir + "/..") + "/SavedVariables";
+    // The server dir is the parent of the AddOns folder, whatever platform
+    // the add-ons live on.
+    return QDir::toNativeSeparators(esolocator::savedVariablesDirFor(m_addonDir));
+}
+
+QString Backend::typicalEsoPath() const {
+    const bool windows = m_forceWindows || esolocator::isWindows();
+    if (windows) {
+        QString documents = m_documentsDir;
+        if (documents.isEmpty())
+            documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+        if (documents.isEmpty())
+            return QString();
+        return QDir::toNativeSeparators(QDir::cleanPath(documents) + "/Elder Scrolls Online") + "/";
+    }
+    return QStringLiteral("~/.steam/steam/steamapps/compatdata/306130/pfx/drive_c/users/steamuser/"
+                           "Documents/Elder Scrolls Online/");
 }
 
 QString Backend::serverLabel(const QString &dir) const {

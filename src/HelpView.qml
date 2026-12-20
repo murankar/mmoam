@@ -16,8 +16,7 @@ Item {
             if (candidate.addonDir !== backend.addonDir)
                 rows.push({ label: qsTr("Other server — %1").arg(candidate.label), value: candidate.addonDir })
         rows.push(
-            { label: qsTr("Typical Steam path"),
-              value: "~/.steam/steam/steamapps/compatdata/306130/pfx/drive_c/users/steamuser/Documents/Elder Scrolls Online/" },
+            { label: qsTr("Typical Steam path"), value: backend.typicalEsoPath },
             { label: qsTr("SavedVariables"), value: backend.savedVariablesDir },
             { label: qsTr("Backup directory"), value: backend.backupDir }
         )

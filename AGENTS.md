@@ -24,8 +24,9 @@ the checked-out code at HEAD.
 
 ## 2. Current status (verified at HEAD)
 
-- Branch `master`, HEAD `adc0072` ("Polish README and add app screenshots");
-  the working tree is clean.
+- Branch `master`, HEAD `ac8bbfc` ("Add Windows platform support for the
+  picker, theme and data scripts"); the working tree carries the Windows
+  ESO path detection (phase 2) and the parked `.github/workflows/test.yml`.
 - `bin/test` is green offscreen. `makepkg -f` builds
   `mmoam-0.1.0-1-x86_64.pkg.tar.zst`, and this VM has the package installed:
   `pacman -Q mmoam` → `mmoam 0.1.0-1`.
@@ -138,7 +139,9 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 `main.cpp` is the app entry only.
 
 - C++ modules (each `.cpp` + `.h`): `backend` (settings, ESO path detection,
-  first-launch gate, status), `addonindex` (catalog fetch/cache/search,
+  first-launch gate, status), `esolocator` (pure per-platform ESO path
+  candidates: Steam/Proton on Unix, Documents known folder on Windows),
+  `addonindex` (catalog fetch/cache/search,
   filedetails), `httpclient` (GET with event-loop lock), `installer` (MD5 →
   libarchive → staging → rename, dependency dialog, removal/orphans),
   `dependencyresolver` (transitive `DependsOn` walk), `manifest` (addon `.txt`
@@ -282,8 +285,18 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   with `AddOns/`, `SavedVariables/` (inside `live/`, beside `AddOns`) and
   `AddOnSettings.txt`. `liveeu` = Live EU. A sibling `pts/` folder is offered
   as **PTS** only while **Enable PTS** is on.
-- Detection: Steam `libraryfolders.vdf` (libraries may be on other disks),
-  then a Wine `My Documents` / `Documents` fallback.
+- Detection (`src/esolocator.{h,cpp}` — pure, unit-tested, no file access):
+  - **Unix**: Steam `libraryfolders.vdf` (libraries may be on other disks),
+    then a Wine `My Documents` / `Documents` fallback.
+  - **Windows**: the native install lives in the **Documents known folder**
+    (`QStandardPaths::DocumentsLocation`), so the layout is
+    `<Documents>\Elder Scrolls Online\{live,liveeu,pts}\AddOns`. The known
+    folder must be used, never a guessed path: Documents can be redirected to
+    OneDrive. The Steam/Proton roots are **not** scanned on Windows.
+  - The server folders are `live`, `liveeu` and — only while **Enable PTS**
+    is on — `pts`, in that order, inside every base. `SavedVariables` sits
+    beside `AddOns` in the same server folder on every platform
+    (`esolocator::savedVariablesDirFor()`).
 
 ## 7. Conventions / gotchas for agents
 
@@ -342,6 +355,15 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   theme/Hyprland, BBCode, details cache and QML view states are all covered.
 - CI (`.github/workflows/test.yml`) runs in an Arch container as an
   unprivileged user under `dbus-run-session` with `en_US.UTF-8`.
+- **Windows-layout cases run on every platform** (they need no Windows):
+  `windowsCandidatesUseTheDocumentsFolder`,
+  `windowsCandidatesListTheServerFolders`,
+  `unixCandidatesKeepTheSteamAndWineOrder`,
+  `backendDetectsWindowsDocumentsLayout`,
+  `backendFindsNothingWithoutAWindowsLayout`, `typicalPathFollowsThePlatform`
+  and `windowsPtsFolderIsFoundBesideLive`. They build a fake
+  OneDrive-redirected Documents layout in a temp folder and force the Windows
+  rules through `Backend`'s `documentsDir` / `forceWindows` arguments.
 - **Unix-only cases** (they need a POSIX shell script, a symlink, Unix file
   modes or a Linux-only install layout) skip themselves on Windows with
   `QSKIP`, through the `isUnix()` helper and the `unixOnlyReason()` text.
@@ -404,11 +426,26 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   Windows equivalent yet (`BackupManager::defaultEsoRunning()` and
   `datascript.cpp`'s copy report "not running", which never blocks the user);
   the persistent TTC service still calls `systemctl --user`, so it does
-  nothing on Windows; ESO path detection is still Linux/Proton-only, so the
-  add-on folder must be picked by hand. **Still to do**: Windows ESO path
-  detection (Documents\Elder Scrolls Online\live\AddOns, OneDrive-redirected
-  Documents), a Scheduled Task instead of systemd for persistent TTC mode,
-  MSI/portable-zip packaging and Windows CI.
+  nothing on Windows.
+  **Phase 2 (ESO path detection) is done in the tree**: `src/esolocator.{h,cpp}`
+  holds the per-platform candidate computation as a pure function
+  (`candidateBases(windows, homeDir, documentsDir)`,
+  `candidates(windows, homeDir, documentsDir, ptsEnabled)`,
+  `savedVariablesDirFor(addonDir)`), so it can be unit-tested on any
+  platform. On Windows the app looks in the **Documents known folder**
+  (`QStandardPaths::DocumentsLocation`) for
+  `Elder Scrolls Online\{live,liveeu,pts}\AddOns` — the known folder, because
+  Documents can be redirected to OneDrive — and never scans the Steam/Proton
+  roots. The Unix rules are unchanged. `Backend::typicalEsoPath()` (new QML
+  property `backend.typicalEsoPath`) shows the platform's typical path in the
+  Help view instead of a hard-coded Steam path. The tests build a fake
+  OneDrive-style layout in a temp folder and force the Windows rules through
+  `Backend`'s `documentsDir` / `forceWindows` constructor arguments.
+  **Not verified without a Windows machine**: that
+  `QStandardPaths::DocumentsLocation` really follows the OneDrive
+  redirection on a real Windows install, and that the game actually writes
+  there. **Still to do**: a Scheduled Task instead of systemd for persistent
+  TTC mode, MSI/portable-zip packaging and Windows CI.
 - **KDE/GNOME portability**: no KDE base dependency; outside Omarchy the app
   uses a dark fallback palette with the `#FFD60A` accent and does not read KDE
   or GNOME color schemes.

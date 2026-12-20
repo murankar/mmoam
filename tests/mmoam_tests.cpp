@@ -36,6 +36,7 @@
 #include "backupmanager.h"
 #include "datascript.h"
 #include "dependencyresolver.h"
+#include "esolocator.h"
 #include "filepicker.h"
 #include "installer.h"
 #include "keybindings.h"
@@ -997,6 +998,163 @@ private slots:
         QCOMPARE(backend.statusMessage(), QString("Detected location applied. Review and save."));
         backend.applyCandidate(99);
         QCOMPARE(backend.statusMessage(), QString("No detected locations are available."));
+    }
+
+    // The Windows layout: ESO lives in the Documents known folder, which can
+    // be redirected to OneDrive. The candidate computation is pure, so a fake
+    // Windows layout can be fed in on any platform.
+    void windowsCandidatesUseTheDocumentsFolder() {
+        const QString home = QStringLiteral("/home/player");
+        // A OneDrive-redirected Documents folder is just another path; the
+        // app must follow whatever the known folder says.
+        const QString documents = QStringLiteral("/home/player/OneDrive/Documents");
+
+        const QStringList bases = esolocator::candidateBases(true, home, documents);
+        QCOMPARE(bases.size(), 1);
+        QCOMPARE(bases.first(), QString("/home/player/OneDrive/Documents/Elder Scrolls Online"));
+
+        // The Steam and Proton roots are not scanned on Windows.
+        for (const QString &base : bases)
+            QVERIFY(!base.contains(QStringLiteral("steamapps")));
+        QVERIFY(!esolocator::candidateBases(true, home, home + "/Documents").first().contains(
+            QStringLiteral("compatdata")));
+    }
+
+    void windowsCandidatesListTheServerFolders() {
+        const QString documents = QStringLiteral("/home/player/Documents");
+        const QVector<esolocator::Candidate> live = esolocator::candidates(
+            true, QStringLiteral("/home/player"), documents, false);
+        QCOMPARE(live.size(), 2);
+        QCOMPARE(live.at(0).server, QString("live"));
+        QCOMPARE(live.at(0).base, QString("/home/player/Documents/Elder Scrolls Online"));
+        QCOMPARE(live.at(0).addonDir,
+                 QString("/home/player/Documents/Elder Scrolls Online/live/AddOns"));
+        QCOMPARE(live.at(0).savedVariablesDir,
+                 QString("/home/player/Documents/Elder Scrolls Online/live/SavedVariables"));
+        QCOMPARE(live.at(1).server, QString("liveeu"));
+        QCOMPARE(live.at(1).addonDir,
+                 QString("/home/player/Documents/Elder Scrolls Online/liveeu/AddOns"));
+
+        // PTS is only offered while the user manages PTS.
+        const QVector<esolocator::Candidate> withPts = esolocator::candidates(
+            true, QStringLiteral("/home/player"), documents, true);
+        QCOMPARE(withPts.size(), 3);
+        QCOMPARE(withPts.at(2).server, QString("pts"));
+        QCOMPARE(withPts.at(2).addonDir,
+                 QString("/home/player/Documents/Elder Scrolls Online/pts/AddOns"));
+        QCOMPARE(withPts.at(2).savedVariablesDir,
+                 QString("/home/player/Documents/Elder Scrolls Online/pts/SavedVariables"));
+    }
+
+    // The Unix rules stay exactly as they were: the Steam library roots with
+    // their Proton prefixes, then a plain Wine install in the home folder.
+    void unixCandidatesKeepTheSteamAndWineOrder() {
+        QTemporaryDir home;
+        QVERIFY(makeAddonDir(home.filePath(".local/share/Steam/steamapps")));
+        const QStringList bases = esolocator::candidateBases(false, home.path(), QString());
+        QCOMPARE(bases.size(), 3);
+        QCOMPARE(bases.at(0), home.filePath(".local/share/Steam/steamapps/compatdata/306130/pfx/drive_c/"
+                                            "users/steamuser/My Documents/Elder Scrolls Online"));
+        QCOMPARE(bases.at(1), home.filePath(".local/share/Steam/steamapps/compatdata/306130/pfx/drive_c/"
+                                            "users/steamuser/Documents/Elder Scrolls Online"));
+        QCOMPARE(bases.at(2), home.filePath("Documents/Elder Scrolls Online"));
+
+        // The Documents known folder is not used on Unix.
+        const QStringList withDocs =
+            esolocator::candidateBases(false, home.path(), home.filePath("OneDrive/Documents"));
+        QCOMPARE(withDocs, bases);
+    }
+
+    // A fake Windows layout in a temp folder, with the Documents folder
+    // redirected the way OneDrive redirects it. The backend finds the add-ons
+    // there without any Steam or Proton folder existing.
+    void backendDetectsWindowsDocumentsLayout() {
+        QTemporaryDir config, home, documents;
+        const QString base = documents.filePath("OneDrive/Documents/Elder Scrolls Online");
+        QVERIFY(makeAddonDir(base + "/live/AddOns"));
+        QVERIFY(makeAddonDir(base + "/liveeu/AddOns"));
+        QVERIFY(makeAddonDir(base + "/live/SavedVariables"));
+
+        // A Steam/Proton tree that must be ignored on Windows.
+        QVERIFY(makeAddonDir(esoRoot(home.filePath(".local/share/Steam")) + "/live/AddOns"));
+
+        Backend backend(config.path(), home.path(), nullptr, documents.filePath("OneDrive/Documents"), true);
+        const QVariantList candidates = backend.candidates();
+        QCOMPARE(candidates.size(), 2);
+
+        QStringList addons;
+        for (const QVariant &entry : candidates) {
+            const QVariantMap candidate = entry.toMap();
+            QVERIFY(!candidate.value("label").toString().isEmpty());
+            addons << candidate.value("addonDir").toString();
+        }
+        QVERIFY(addons.contains(QDir::toNativeSeparators(base + "/live/AddOns")));
+        QVERIFY(addons.contains(QDir::toNativeSeparators(base + "/liveeu/AddOns")));
+
+        // The Steam tree was not offered.
+        for (const QString &addon : addons)
+            QVERIFY(!addon.contains(QStringLiteral("steamapps")));
+
+        // SavedVariables sits beside AddOns, in the same server folder.
+        backend.applyCandidate(0);
+        QCOMPARE(backend.savedVariablesDir(), QDir::toNativeSeparators(base + "/live/SavedVariables"));
+    }
+
+    // The Windows layout with no ESO folder at all offers nothing, and the
+    // app never guesses a Steam path.
+    void backendFindsNothingWithoutAWindowsLayout() {
+        QTemporaryDir config, home, documents;
+        Backend backend(config.path(), home.path(), nullptr, documents.path(), true);
+        QVERIFY(backend.candidates().isEmpty());
+        QVERIFY(backend.addonDir().isEmpty());
+        QVERIFY(backend.savedVariablesDir().isEmpty());
+    }
+
+    // The typical path the Help view shows follows the platform: the Documents
+    // known folder on Windows, the Steam/Proton prefix on Unix.
+    void typicalPathFollowsThePlatform() {
+        QTemporaryDir config, home, documents;
+        Backend onUnix(config.path(), home.path());
+        QCOMPARE(onUnix.typicalEsoPath(),
+                 QStringLiteral("~/.steam/steam/steamapps/compatdata/306130/pfx/drive_c/users/steamuser/"
+                                "Documents/Elder Scrolls Online/"));
+
+        Backend onWindows(config.path(), home.path(), nullptr, documents.filePath("OneDrive/Documents"), true);
+        QCOMPARE(onWindows.typicalEsoPath(),
+                 QDir::toNativeSeparators(documents.filePath("OneDrive/Documents/Elder Scrolls Online")) + "/");
+    }
+
+    // The PTS folder is a sibling of live/liveeu inside the ESO folder, so
+    // on Windows it is found in the Documents folder too, and its
+    // SavedVariables sit beside its AddOns.
+    void windowsPtsFolderIsFoundBesideLive() {
+        QTemporaryDir config, home, documents;
+        const QString base = documents.filePath("Documents/Elder Scrolls Online");
+        QVERIFY(makeAddonDir(base + "/live/AddOns"));
+        QVERIFY(makeAddonDir(base + "/pts/AddOns"));
+        QVERIFY(makeAddonDir(base + "/pts/SavedVariables"));
+
+        Backend backend(config.path(), home.path(), nullptr, documents.filePath("Documents"), true);
+        QStringList servers;
+        for (const QVariant &entry : backend.candidates())
+            servers << entry.toMap().value("serverDir").toString();
+        // Without the toggle the PTS folder is not offered.
+        QCOMPARE(servers, QStringList() << QStringLiteral("live"));
+
+        backend.setPtsEnabled(true);
+        servers.clear();
+        QStringList addons;
+        for (const QVariant &entry : backend.candidates()) {
+            servers << entry.toMap().value("serverDir").toString();
+            addons << entry.toMap().value("addonDir").toString();
+        }
+        QCOMPARE(servers, QStringList() << QStringLiteral("live") << QStringLiteral("pts"));
+        QVERIFY(addons.contains(QDir::toNativeSeparators(base + "/pts/AddOns")));
+
+        // SavedVariables follow the server folder of the applied candidate.
+        backend.applyCandidate(1);
+        QCOMPARE(backend.serverDir(), QString("pts"));
+        QCOMPARE(backend.savedVariablesDir(), QDir::toNativeSeparators(base + "/pts/SavedVariables"));
     }
 
     void setupCompleteGate() {
