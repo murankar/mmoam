@@ -209,6 +209,10 @@ Persistent mode uses the systemd user service `mmoam-ttc.service`
 (`share/mmoam-ttc.service`, installed to
 `${CMAKE_INSTALL_LIBDIR}/systemd/user`) running `mmoam --ttc-headless` without
 a window or display. The on/off control uses `systemctl --user` (no sudo).
+On Windows there is no systemd, so the same job is done by a **Scheduled
+Task** created with `schtasks.exe`: one per-user task that runs
+`"<path to mmoam.exe>" --ttc-headless` at logon, is started on demand when
+you switch persistent mode on, and is deleted again when you switch it off.
 Auto-off stops the service after the configured hours; opening mmoam touches a
 heartbeat that resets the deadline. If the service was stopped when mmoam
 opens, it shows as off and is not silently restarted. The updater is a
@@ -474,10 +478,13 @@ that match no add-on. The copy runs on a worker thread.
 
 Restoring asks first: it names the add-ons that own the saved files, which are
 missing, which missing ones can be reinstalled from mmoui, and which cannot.
-**Close The Elder Scrolls Online before restoring** — the app refuses to
-restore while the game is running. Current SavedVariables are saved as a new
-`pre-restore` snapshot before any file is replaced; the old folder is moved
-aside and swapped back in if the restore fails. Missing add-ons are then sent
+**Close The Elder Scrolls Online before restoring** — on Linux the app
+refuses to restore while the game is running. On Windows it cannot tell
+whether the game is running, so it never blocks the restore and says so
+instead of pretending to check; close the game yourself. Current
+SavedVariables are saved as a new `pre-restore` snapshot before any file is
+replaced; the old folder is moved aside and swapped back in if the restore
+fails. Missing add-ons are then sent
 through the normal install pipeline, including the dependency dialog. Add-on
 backups from updates and removals restore the same way: current versions are
 backed up before the saved folders are copied back.
@@ -514,9 +521,15 @@ backed up before the saved folders are copied back.
   starts on Windows. **ESO path detection is done**: on Windows the app looks
   in the **Documents** known folder for
   `Elder Scrolls Online\{live,liveeu,pts}\AddOns`, following the folder even
-  when Windows has redirected it to OneDrive. **Still to do**: the TTC
-  background service (Scheduled Task instead of systemd), packaging (MSI or
-  portable zip) and CI.
+  when Windows has redirected it to OneDrive. **The TTC background service is
+  done too**: on Windows persistent mode uses a Scheduled Task
+  (`schtasks.exe`) that runs `mmoam --ttc-headless` at logon, instead of the
+  systemd unit the Unix build uses. The installer also follows the Windows
+  file-name rules (reserved device names, forbidden characters) and keeps
+  extracted files writable, because Windows maps a missing write bit to the
+  read-only attribute. **Not verified without a Windows machine**: the
+  Scheduled Task command lines and the logon trigger. **Still to do**:
+  packaging (MSI or portable zip) and CI.
 
 ## Attribution and license
 

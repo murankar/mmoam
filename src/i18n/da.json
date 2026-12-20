@@ -352,5 +352,8 @@
   "Coming soon": "Kommer snart",
   "TTC is coming soon.": "TTC kommer snart.",
   "The price and trader searches are still being verified.": "Pris- og købmandssøgningen er stadig ved at blive verificeret.",
-  "Stop background service": "Stop baggrundstjenesten"
+  "Stop background service": "Stop baggrundstjenesten",
+  "Could not start the TTC background service.": "Kunne ikke starte TTC-baggrundstjenesten.",
+  "Close The Elder Scrolls Online before restoring. This app cannot check whether the game is running on this platform.": "Luk The Elder Scrolls Online, før du gendanner. Denne app kan ikke kontrollere, om spillet kører, på denne platform.",
+  "Could not create the TTC background task, so the background service was not enabled.": "Kunne ikke oprette TTC-baggrundsopgaven, så baggrundstjenesten blev ikke slået til."
 }

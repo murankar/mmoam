@@ -209,7 +209,12 @@ Item {
         Label {
             objectName: "backupsHint"
             Layout.fillWidth: true
-            text: qsTr("Close The Elder Scrolls Online before restoring.")
+            // Where the app can tell whether the game is running, the check
+            // does it and refuses. Where it cannot (Windows), the app says
+            // so instead of pretending it checks.
+            text: (typeof backend !== "undefined" && backend.esoRunningCheckAvailable)
+                  ? qsTr("Close The Elder Scrolls Online before restoring.")
+                  : qsTr("Close The Elder Scrolls Online before restoring. This app cannot check whether the game is running on this platform.")
             visible: backups.rows.length > 0
             wrapMode: Text.Wrap
             color: theme.colors.muted || theme.foreground

@@ -2,11 +2,17 @@
 
 #include "addonindex.h"
 #include "backup.h"
+#include "installpaths.h"
 #include "logging.h"
 #include "manifest.h"
 
 #include <archive.h>
 #include <archive_entry.h>
+
+// mode_t, for the archive entry's permission bits. It is a Unix type, but
+// Windows toolchains provide it too, and libarchive's Windows writer reads
+// the mode to decide the read-only attribute.
+#include <sys/types.h>
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -28,17 +34,11 @@ namespace {
 // so no extra archive tool is needed. Checking entries ourselves rejects zip
 // slip and links before anything is written, even though the disk writer also
 // has its own security flags.
+//
+// The rules live in installpaths, so the Windows ones (reserved device
+// names, forbidden characters) can be checked on any platform.
 bool safeEntry(const QString &raw) {
-    if (raw.isEmpty() || raw.contains(QChar(0)) || raw.startsWith(QLatin1Char('/')) || raw.contains(QLatin1Char('\\'))
-        || raw.contains(QLatin1Char(':')))
-        return false;
-    const QString clean = QDir::cleanPath(raw);
-    if (clean == QStringLiteral("..") || clean.startsWith(QStringLiteral("../")) || clean.startsWith(QLatin1Char('/')))
-        return false;
-    for (const QString &part : raw.split(QLatin1Char('/'), Qt::SkipEmptyParts))
-        if (part == QStringLiteral(".."))
-            return false;
-    return true;
+    return installpaths::isSafeArchivePath(installpaths::isWindows(), raw);
 }
 
 struct Reader {
@@ -87,6 +87,13 @@ QString unpackZip(const QString &zip, const QString &staging) {
         // 0400 files). The disk writer applies each entry's permissions as it
         // goes, so make sure the owner can still write into every extracted
         // directory and update every file, while keeping the other bits.
+        //
+        // This also matters on Windows, where there are no Unix permission
+        // bits: libarchive's Windows writer reads the mode and maps a
+        // missing write bit to the read-only file attribute, so a 0400 entry
+        // would land as a read-only file that the next install could not
+        // replace and the staging cleanup could not delete. Widening the
+        // mode keeps the file writable everywhere.
         mode_t perm = archive_entry_perm(entry);
         if (type == AE_IFDIR)
             perm |= 0700;
@@ -127,7 +134,23 @@ bool matchesFolder(const QString &name, const QStringList &dirs) {
 }
 
 void removeTree(const QString &path) {
-    QDir(path).removeRecursively();
+    QDir dir(path);
+#ifdef Q_OS_WIN
+    // Windows refuses to delete a read-only file, and an add-on installed by
+    // another tool can easily carry one. The attribute is cleared first, so
+    // the removal does not silently leave half the folder behind.
+    const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
+    for (const QFileInfo &entry : entries) {
+        if (entry.isDir()) {
+            removeTree(entry.absoluteFilePath());
+        } else {
+            QFile file(entry.absoluteFilePath());
+            if (file.exists())
+                file.setPermissions(file.permissions() | QFileDevice::WriteOwner);
+        }
+    }
+#endif
+    dir.removeRecursively();
 }
 
 QString depKey(const QVariantMap &dep) {
@@ -611,10 +634,18 @@ bool Installer::moveIntoPlace(const Staged &staged, QString *error) {
     for (const auto &move : moves) {
         const QString name = QFileInfo(move.first).fileName();
         if (QFileInfo::exists(move.second)) {
-            const QString old = update
-                                    ? stamp + QLatin1Char('/') + name
-                                    : m_addonDir + QStringLiteral("/.mmoam-old-") + staged.uid + QLatin1Char('-') + name
-                                          + QLatin1Char('-') + QString::number(QDateTime::currentMSecsSinceEpoch());
+            QString old = update
+                              ? stamp + QLatin1Char('/') + name
+                              : m_addonDir + QStringLiteral("/.mmoam-old-") + staged.uid + QLatin1Char('-') + name
+                                    + QLatin1Char('-') + QString::number(QDateTime::currentMSecsSinceEpoch());
+            // The temporary name carries the catalog's UID, which nothing
+            // has checked. On Windows a name with a forbidden character or a
+            // reserved device name cannot be created, so it is replaced by a
+            // plain timestamp there.
+            if (installpaths::isWindows() && !installpaths::isSafeWindowsName(QFileInfo(old).fileName())) {
+                old = m_addonDir + QStringLiteral("/.mmoam-old-")
+                      + QString::number(QDateTime::currentMSecsSinceEpoch());
+            }
             if (!QFile::rename(move.second, old)) {
                 rollback();
                 *error = tr("Could not replace the existing add-on folder.");

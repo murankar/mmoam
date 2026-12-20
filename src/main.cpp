@@ -92,7 +92,11 @@ int main(int argc, char *argv[]) {
             app.setApplicationVersion(QString::fromLatin1(kVersion));
             // Installed before the TTC updater logs anything.
             logging::install();
-            TtcManager ttc;
+            // The headless flag marks this process as the background service
+            // itself: it keeps persistent mode even when the service manager
+            // cannot be reached. The systemd unit and the Windows Scheduled
+            // Task both start this very entry point.
+            TtcManager ttc({}, {}, nullptr, true);
             if (!ttc.prepareHeadless()) return 0;
             return app.exec();
         }

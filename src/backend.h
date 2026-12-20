@@ -22,6 +22,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString savedVariablesDir READ savedVariablesDir NOTIFY addonDirChanged)
     // The path the game usually keeps its add-ons in, for the Help view.
     Q_PROPERTY(QString typicalEsoPath READ typicalEsoPath NOTIFY typicalEsoPathChanged)
+    Q_PROPERTY(bool esoRunningCheckAvailable READ esoRunningCheckAvailable CONSTANT)
     Q_PROPERTY(bool ptsEnabled READ ptsEnabled WRITE setPtsEnabled NOTIFY ptsEnabledChanged)
     Q_PROPERTY(QString ptsCopyDefault READ ptsCopyDefault NOTIFY ptsDefaultsChanged)
     Q_PROPERTY(QString ptsSwitchDefault READ ptsSwitchDefault NOTIFY ptsDefaultsChanged)
@@ -56,6 +57,11 @@ public:
     QString savedVariablesDir() const;
     // The path the game usually keeps its add-ons in on this platform.
     QString typicalEsoPath() const;
+    // Whether the app can tell whether the game is running. It can on Unix
+    // (the /proc scan), but not on Windows, where the check always reports
+    // "not running" and never blocks the user. The UI says so, instead of
+    // implying a check it does not do.
+    bool esoRunningCheckAvailable() const;
     bool ptsEnabled() const { return m_ptsEnabled; }
     QString ptsCopyDefault() const { return m_ptsCopyDefault; }
     QString ptsSwitchDefault() const { return m_ptsSwitchDefault; }

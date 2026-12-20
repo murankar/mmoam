@@ -352,5 +352,8 @@
   "Coming soon": "Coming soon",
   "TTC is coming soon.": "TTC is coming soon.",
   "The price and trader searches are still being verified.": "The price and trader searches are still being verified.",
-  "Stop background service": "Stop background service"
+  "Stop background service": "Stop background service",
+  "Could not start the TTC background service.": "Could not start the TTC background service.",
+  "Close The Elder Scrolls Online before restoring. This app cannot check whether the game is running on this platform.": "Close The Elder Scrolls Online before restoring. This app cannot check whether the game is running on this platform.",
+  "Could not create the TTC background task, so the background service was not enabled.": "Could not create the TTC background task, so the background service was not enabled."
 }

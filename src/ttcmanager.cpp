@@ -2,7 +2,9 @@
 
 #include "backupmanager.h"
 #include "httpclient.h"
+#include "installpaths.h"
 #include "logging.h"
+#include "ttcservice.h"
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -53,19 +55,17 @@ struct ArchiveReader {
 };
 
 bool safeArchivePath(const QString &name) {
-    if (name.isEmpty() || name.contains(QChar(0)) || name.startsWith(QLatin1Char('/'))
-        || name.contains(QLatin1Char('\\')) || name.contains(QLatin1Char(':')))
-        return false;
-    for (const QString &part : name.split(QLatin1Char('/'), Qt::SkipEmptyParts))
-        if (part == QStringLiteral(".."))
-            return false;
-    return true;
+    // The same rules the installer uses, so a price table cannot carry a
+    // name that Windows would refuse (a reserved device name, a forbidden
+    // character, a trailing dot).
+    return installpaths::isSafeArchivePath(installpaths::isWindows(), name);
 }
 
 } // namespace
 
-TtcManager::TtcManager(const QString &configDir, const QString &stateDir, QObject *parent)
+TtcManager::TtcManager(const QString &configDir, const QString &stateDir, QObject *parent, bool headless)
     : QObject(parent) {
+    m_headless = headless;
     const QString configFromEnv = qEnvironmentVariable("MMOAM_CONFIG_DIR");
     const QString defaultConfig = configFromEnv.isEmpty() ? QDir::homePath() + "/.config/mmoam" : configFromEnv;
     m_configDir = QDir::cleanPath(configDir.isEmpty() ? defaultConfig : configDir);
@@ -83,13 +83,28 @@ TtcManager::TtcManager(const QString &configDir, const QString &stateDir, QObjec
     loadLogTail();
 
     if (m_mode == QLatin1String("persistent")) {
-        refreshServiceState();
-        if (m_serviceState != QLatin1String("running")) {
-            // Do not silently restart a service the user or system stopped.
-            applyMode(QStringLiteral("off"));
-        } else {
+        if (m_headless) {
+            // This process is the background service. It does not ask the
+            // service manager whether it is running, because on Windows a
+            // Scheduled Task listing can lose the race with the scheduler
+            // and report "Ready" while the task is already starting.
             touchHeartbeat();
             startWatchdog();
+        } else {
+            refreshServiceState();
+            if (m_serviceState != QLatin1String("running")) {
+                // Do not silently restart a service the user or system
+                // stopped. An unknown state (the service manager could not
+                // be reached) is not proof that the service stopped, so the
+                // mode is kept and only the shown state is left unknown. On
+                // Unix the state is the exit code of "systemctl --user
+                // is-active", which is exact.
+                if (!usesScheduledTask() || m_serviceState == QLatin1String("off"))
+                    applyMode(QStringLiteral("off"));
+            } else {
+                touchHeartbeat();
+                startWatchdog();
+            }
         }
     } else if (m_mode == QLatin1String("whileOpen")) {
         startIntervalTimer();
@@ -315,12 +330,85 @@ void TtcManager::setCommandRunner(std::function<int(const QStringList &)> runner
     m_commandRunner = std::move(runner);
 }
 
+void TtcManager::setCapturingCommandRunner(std::function<int(const QStringList &, QString *)> runner) {
+    m_capturingCommandRunner = std::move(runner);
+}
+
 bool TtcManager::esoRunning() const {
     return m_esoRunning ? m_esoRunning() : BackupManager::defaultEsoRunning();
 }
 
 int TtcManager::runCommand(const QStringList &args) {
     return m_commandRunner ? m_commandRunner(args) : defaultCommandRunner(args);
+}
+
+int TtcManager::runCommandCapturing(const QStringList &args, QString *output) {
+    if (m_capturingCommandRunner)
+        return m_capturingCommandRunner(args, output);
+    if (m_commandRunner) {
+        // A plain runner cannot report its output; the caller gets an empty
+        // listing and treats the exit code as the whole answer.
+        if (output)
+            output->clear();
+        return m_commandRunner(args);
+    }
+    if (args.isEmpty())
+        return kCommandFailedToStart;
+    QProcess process;
+    process.setProgram(args.first());
+    process.setArguments(args.mid(1));
+    process.start();
+    if (!process.waitForStarted(5000))
+        return kCommandFailedToStart;
+    if (!process.waitForFinished(15000)) {
+        process.kill();
+        process.waitForFinished(2000);
+        return kCommandFailedToStart;
+    }
+    if (process.exitStatus() != QProcess::NormalExit)
+        return kCommandFailedToStart;
+    if (output) {
+        // Both streams: schtasks writes some of its errors to stderr, and
+        // the listing is only useful when the whole answer is read.
+        *output = QString::fromLocal8Bit(process.readAllStandardOutput())
+                  + QString::fromLocal8Bit(process.readAllStandardError());
+    }
+    return process.exitCode();
+}
+
+bool TtcManager::usesScheduledTask() const {
+    return m_forceWindows || ttcservice::isWindows();
+}
+
+QStringList TtcManager::enableCommand() const {
+    if (usesScheduledTask())
+        return ttcservice::windowsEnableCommand();
+    return ttcservice::unixEnableCommand();
+}
+
+QStringList TtcManager::disableCommand() const {
+    if (usesScheduledTask())
+        return ttcservice::windowsDeleteCommand();
+    return ttcservice::unixDisableCommand();
+}
+
+QStringList TtcManager::statusCommand() const {
+    if (usesScheduledTask())
+        return ttcservice::windowsQueryCommand();
+    return ttcservice::unixStatusCommand();
+}
+
+bool TtcManager::startServiceNow() {
+    // The systemd unit starts itself with --now; a Scheduled Task does not,
+    // so it is started explicitly after it has been created.
+    if (!usesScheduledTask())
+        return true;
+    const int code = runCommand(ttcservice::windowsRunCommand());
+    if (code != 0) {
+        log(QStringLiteral("WARN"), tr("Could not start the TTC background service."));
+        return false;
+    }
+    return true;
 }
 
 void TtcManager::startIntervalTimer() {
@@ -535,13 +623,24 @@ bool TtcManager::runOnce() {
 void TtcManager::enableService() {
     stopTimers();
     touchHeartbeat();
-    const int code = runCommand({QStringLiteral("systemctl"), QStringLiteral("--user"), QStringLiteral("enable"),
-                                 QStringLiteral("--now"), QStringLiteral("mmoam-ttc.service")});
-    if (code == 0) {
+    const QStringList command = enableCommand();
+    if (command.isEmpty()) {
+        // The Scheduled Task needs the path of the executable, and it could
+        // not be worked out, or the command is too long for schtasks. Say so
+        // instead of pretending it worked.
+        log(QStringLiteral("ERROR"), tr("Could not create the TTC background task, so the background service was not enabled."));
+        setStatusMessage(tr("Could not create the TTC background task, so the background service was not enabled."));
+        setServiceState(QStringLiteral("unknown"));
+        applyMode(QStringLiteral("off"));
+        return;
+    }
+    const int code = runCommand(command);
+    if (code == 0 && startServiceNow()) {
         log(QStringLiteral("INFO"), tr("TTC background service enabled."));
         setServiceState(QStringLiteral("running"));
     } else {
         log(QStringLiteral("WARN"), tr("Could not enable the TTC background service."));
+        setStatusMessage(tr("Could not enable the TTC background service."));
         setServiceState(code < 0 || code == 127 ? QStringLiteral("unknown") : QStringLiteral("off"));
     }
     applyMode(QStringLiteral("persistent"));
@@ -549,20 +648,31 @@ void TtcManager::enableService() {
 }
 
 void TtcManager::disableService() {
-    const int code = runCommand({QStringLiteral("systemctl"), QStringLiteral("--user"), QStringLiteral("disable"),
-                                 QStringLiteral("--now"), QStringLiteral("mmoam-ttc.service")});
+    const int code = runCommand(disableCommand());
     if (code == 0)
         log(QStringLiteral("INFO"), tr("TTC background service disabled."));
-    else
+    else {
         log(QStringLiteral("WARN"), tr("Could not disable the TTC background service."));
+        setStatusMessage(tr("Could not disable the TTC background service."));
+    }
     stopTimers();
     applyMode(QStringLiteral("off"));
     setServiceState(QStringLiteral("off"));
 }
 
 void TtcManager::refreshServiceState() {
-    const int code = runCommand({QStringLiteral("systemctl"), QStringLiteral("--user"),
-                                 QStringLiteral("is-active"), QStringLiteral("mmoam-ttc.service")});
+    if (usesScheduledTask()) {
+        // The Scheduled Task's state is read from its listing, because
+        // schtasks has no "is-active" equivalent.
+        QString listing;
+        const int code = runCommandCapturing(statusCommand(), &listing);
+        if (code == kCommandFailedToStart)
+            setServiceState(QStringLiteral("unknown"));
+        else
+            setServiceState(ttcservice::stateName(ttcservice::parseWindowsState(listing)));
+        return;
+    }
+    const int code = runCommand(statusCommand());
     if (code < 0 || code == 127)
         setServiceState(QStringLiteral("unknown"));
     else
@@ -596,14 +706,21 @@ void TtcManager::checkAutoOff(qint64 nowMs) {
     if (now - mtimeMs <= threshold)
         return;
     log(QStringLiteral("INFO"), tr("TTC background service turned off after %1 hours without the game.").arg(m_autoOffHours));
-    runCommand({QStringLiteral("systemctl"), QStringLiteral("--user"), QStringLiteral("disable"),
-                QStringLiteral("--now"), QStringLiteral("mmoam-ttc.service")});
     stopTimers();
+    // The mode is saved before the service is stopped: on Windows the
+    // Scheduled Task is deleted while this very process is its running
+    // instance, and deleting it ends the process, so anything after the
+    // delete would never run.
     applyMode(QStringLiteral("off"));
     setServiceState(QStringLiteral("off"));
+    runCommand(disableCommand());
 }
 
 bool TtcManager::prepareHeadless() {
+    // The settings are re-read here, so the service always follows the mode
+    // the user saved last. Nothing in this path talks to systemd or to the
+    // Windows task scheduler: the headless entry point works the same on
+    // every platform.
     loadSettings();
     if (m_mode != QLatin1String("persistent")) {
         stopTimers();

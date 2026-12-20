@@ -27,7 +27,21 @@ class TtcManager : public QObject {
 public:
     // Tests pass explicit temp config and state dirs; empty uses the env
     // overrides or the standard per-user locations.
-    explicit TtcManager(const QString &configDir = {}, const QString &stateDir = {}, QObject *parent = nullptr);
+    //
+    // headless marks the process as the background service itself (the
+    // --ttc-headless entry point, which the systemd unit and the Windows
+    // Scheduled Task run). It then keeps persistent mode even when the
+    // service manager cannot be reached, because the service is this very
+    // process and the state query can lose a race with the scheduler.
+    explicit TtcManager(const QString &configDir = {}, const QString &stateDir = {}, QObject *parent = nullptr,
+                        bool headless = false);
+
+    // Forces the Windows service (a Scheduled Task) on any platform, so the
+    // Windows path can be tested on Linux. False means "the real platform".
+    void setForceWindows(bool force) { m_forceWindows = force; }
+    bool forceWindows() const { return m_forceWindows; }
+    // True when this build uses the Windows Scheduled Task.
+    bool usesScheduledTask() const;
 
     QString mode() const { return m_mode; }
     int intervalSeconds() const { return m_intervalSeconds; }
@@ -48,6 +62,9 @@ public:
     // Injectable side effects for tests, like BackupManager's ESO guard.
     void setEsoRunningChecker(std::function<bool()> checker);
     void setCommandRunner(std::function<int(const QStringList &)> runner);
+    // Like the runner above, but also returns what the command printed. The
+    // Windows Scheduled Task status is read from its output.
+    void setCapturingCommandRunner(std::function<int(const QStringList &, QString *)> runner);
 
     Q_INVOKABLE bool runOnce();
     Q_INVOKABLE void enableService();
@@ -90,7 +107,16 @@ private:
     bool extractPriceTables(const QByteArray &zip, QMap<QString, QByteArray> *files, QString *error);
     QByteArray fetch(const QUrl &url, QString *error);
     int runCommand(const QStringList &args);
+    int runCommandCapturing(const QStringList &args, QString *output);
     bool esoRunning() const;
+    // The service commands for this platform. They are the same on every
+    // call, so they are built once and kept.
+    QStringList enableCommand() const;
+    QStringList disableCommand() const;
+    QStringList statusCommand() const;
+    // The Windows Scheduled Task has to be started explicitly; the systemd
+    // unit starts itself with --now.
+    bool startServiceNow();
 
     QString m_configDir;
     QString m_stateDir;
@@ -108,6 +134,9 @@ private:
 
     QTimer m_intervalTimer;
     QTimer m_watchdogTimer;
+    bool m_headless = false;
+    bool m_forceWindows = false;
     std::function<bool()> m_esoRunning;
     std::function<int(const QStringList &)> m_commandRunner;
+    std::function<int(const QStringList &, QString *)> m_capturingCommandRunner;
 };

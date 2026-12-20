@@ -24,9 +24,10 @@ the checked-out code at HEAD.
 
 ## 2. Current status (verified at HEAD)
 
-- Branch `master`, HEAD `ac8bbfc` ("Add Windows platform support for the
-  picker, theme and data scripts"); the working tree carries the Windows
-  ESO path detection (phase 2) and the parked `.github/workflows/test.yml`.
+- Branch `master`, HEAD `b59138e` ("Detect ESO paths on Windows through the
+  Documents folder"); the working tree carries the Windows-specific behavior
+  (phase 3: Scheduled Task instead of systemd, Windows install path rules)
+  and the parked `.github/workflows/test.yml`.
 - `bin/test` is green offscreen. `makepkg -f` builds
   `mmoam-0.1.0-1-x86_64.pkg.tar.zst`, and this VM has the package installed:
   `pacman -Q mmoam` → `mmoam 0.1.0-1`.
@@ -148,7 +149,10 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   parser, version compare), `installedmodel` (installed scan, updates, badges),
   `backup` (snapshot layout and restore), `backupmanager` (worker jobs, ESO
   guard), `ttcmanager` (TTC price-table download/allowlist replace, persistent
-  service, heartbeat/auto-off, log), `addondetails` (lazy details model/cache),
+  service, heartbeat/auto-off, log), `ttcservice` (the persistent service's
+  per-platform command lines: systemd unit on Unix, Scheduled Task on
+  Windows), `installpaths` (the archive-path rules, per platform),
+  `addondetails` (lazy details model/cache),
   `bbcode` (ESOUI BBCode →
   plain text), `keybindings` (action registry, persistence, conflicts),
   `portalfilepicker` + `filepicker.h` (XDG portal folder picker + fallback),
@@ -327,8 +331,13 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 - TTC is a clean-room implementation from public TTC formats only: never port
   or copy code from the third-party `Linux_Tamriel_Trade_Center.sh` script
   (leave it unmodified). The persistent TTC service runs headless via
-  `mmoam --ttc-headless`, with no window or display; control it with
-  `systemctl --user` (no sudo).
+  `mmoam --ttc-headless`, with no window or display; on Unix it is controlled
+  with `systemctl --user` (no sudo) and on Windows with a Scheduled Task
+  (`schtasks.exe`). Both sets of command lines live in `src/ttcservice.{h,cpp}`
+  — never hard-code them in `ttcmanager.cpp`. The Scheduled Task's `/TR`
+  value keeps its own quotes (`"<exe>" --ttc-headless`): QProcess and
+  schtasks both follow the C runtime's argument rules, which turn that into
+  one argument with the quotes intact. Do not add a second layer of quotes.
 - Never run the GUI window from an agent shell — use the offscreen harness in
   §3. On the VM, RHI aborts offscreen; the harness's software fallback is
   normal.
@@ -364,6 +373,16 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   and `windowsPtsFolderIsFoundBesideLive`. They build a fake
   OneDrive-redirected Documents layout in a temp folder and force the Windows
   rules through `Backend`'s `documentsDir` / `forceWindows` arguments.
+- **Windows-behavior cases run on every platform** (they need no Windows):
+  `ttcUnixServiceCommandsStayTheSame`, `ttcWindowsScheduledTaskCommands`,
+  `ttcWindowsScheduledTaskState`, `ttcWindowsScheduledTaskIsUsedOnWindows`,
+  `ttcWindowsScheduledTaskStateIsReadFromTheListing`,
+  `ttcWindowsTaskCommandHasALengthLimit`, `ttcHeadlessNeedsNoServiceManager`,
+  `installerWindowsPathRules` and
+  `backendReportsWhetherTheRunningCheckExists`. They force the Windows rules
+  through `TtcManager::setForceWindows(true)`, through the pure
+  `installpaths::isSafeArchivePath(windows, raw)` and through the platform
+  `#ifdef` in `Backend::esoRunningCheckAvailable()`.
 - **Unix-only cases** (they need a POSIX shell script, a symlink, Unix file
   modes or a Linux-only install layout) skip themselves on Windows with
   `QSKIP`, through the `isUnix()` helper and the `unixOnlyReason()` text.
@@ -422,11 +441,10 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   argumentsFor()` pick `/bin/sh` on Unix and `powershell.exe` (`.ps1`) or
   `cmd.exe` (`.bat`/`.cmd`) on Windows; the POSIX-only test cases skip
   themselves on Windows with `QSKIP` (the helper is `isUnix()`).
-  **Documented Windows no-ops so far**: the "is ESO running" check has no
-  Windows equivalent yet (`BackupManager::defaultEsoRunning()` and
-  `datascript.cpp`'s copy report "not running", which never blocks the user);
-  the persistent TTC service still calls `systemctl --user`, so it does
-  nothing on Windows.
+  **Documented Windows no-op**: the "is ESO running" check has no Windows
+  equivalent yet (`BackupManager::defaultEsoRunning()` and
+  `datascript.cpp`'s copy report "not running", which never blocks the
+  user).
   **Phase 2 (ESO path detection) is done in the tree**: `src/esolocator.{h,cpp}`
   holds the per-platform candidate computation as a pure function
   (`candidateBases(windows, homeDir, documentsDir)`,
@@ -441,11 +459,53 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   Help view instead of a hard-coded Steam path. The tests build a fake
   OneDrive-style layout in a temp folder and force the Windows rules through
   `Backend`'s `documentsDir` / `forceWindows` constructor arguments.
+  **Phase 3 (Windows behavior) is done in the tree**:
+  - **Persistent TTC mode uses a Scheduled Task** on Windows.
+    `src/ttcservice.{h,cpp}` holds the per-platform command lines as pure
+    functions, so the Windows ones are unit-tested on Linux
+    (`windowsEnableCommand()`, `windowsRunCommand()`,
+    `windowsQueryCommand()`, `windowsDeleteCommand()`,
+    `parseWindowsState()`); `unixEnableCommand()` and friends return the
+    systemctl lines the app has always used, byte for byte.
+    `TtcManager` picks between them (`usesScheduledTask()`), and
+    `TtcManager::setForceWindows(true)` forces the Windows path on any
+    platform so the tests can drive it.
+  - **The headless entry point needs no service manager**: `TtcManager`'s
+    constructor takes a `headless` flag (set by `main.cpp` for
+    `--ttc-headless`), and then it never queries systemd or the task
+    scheduler. Without it, the Windows task listing could lose the race with
+    the scheduler and report "Ready" while the task was already starting,
+    which turned persistent mode off and made the task exit at once.
+    `checkAutoOff()` saves the mode **before** it stops the service, because
+    deleting a Scheduled Task ends the process that runs it.
+  - **Windows install path rules**: `src/installpaths.{h,cpp}` holds the
+    archive-path rules as a pure function (`isSafeArchivePath(windows, raw)`,
+    `isSafeWindowsName()`). The Unix rules are unchanged; the Windows rules
+    add the names and characters Windows refuses (the device names
+    CON/PRN/AUX/NUL and COM1-COM9/LPT1-LPT9, `< > " | ? *`, trailing spaces
+    and periods). Both the installer and the TTC price-table extraction use
+    them.
+  - **Unix permission bits are still set on Windows, on purpose**:
+    libarchive's Windows writer (`archive_write_disk_windows.c`) reads the
+    mode and maps a missing write bit to `FILE_ATTRIBUTE_READONLY`, so a
+    0400 entry would land as a read-only file that the next install could
+    not replace. The mode is widened to `0600`/`0700` on every platform.
+    `Installer`'s `removeTree()` clears the read-only attribute before a
+    removal on Windows (`QFile::setPermissions` → `_wchmod`), because
+    Windows refuses to delete a read-only file.
+  - **The "is ESO running" check is still a no-op on Windows** (no `/proc`),
+    so it never blocks the user. The UI no longer implies a check it does
+    not do: `Backend::esoRunningCheckAvailable()` (new QML property) tells
+    `BackupsView.qml` which of the two it is, and the hint says the app
+    cannot check on this platform.
   **Not verified without a Windows machine**: that
   `QStandardPaths::DocumentsLocation` really follows the OneDrive
   redirection on a real Windows install, and that the game actually writes
-  there. **Still to do**: a Scheduled Task instead of systemd for persistent
-  TTC mode, MSI/portable-zip packaging and Windows CI.
+  there; that `schtasks.exe` accepts the exact command lines (the quoting
+  was checked against the C runtime's argument rules, not against a real
+  `schtasks.exe`); and that the Scheduled Task really starts at logon and
+  shows "Running" while it works. **Still to do**: MSI/portable-zip
+  packaging and Windows CI.
 - **KDE/GNOME portability**: no KDE base dependency; outside Omarchy the app
   uses a dark fallback palette with the `#FFD60A` accent and does not read KDE
   or GNOME color schemes.

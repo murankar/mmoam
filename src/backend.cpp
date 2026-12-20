@@ -613,6 +613,16 @@ QString Backend::serverLabel(const QString &dir) const {
     return dir == QLatin1String("liveeu") ? tr("Live EU") : tr("Live NA");
 }
 
+bool Backend::esoRunningCheckAvailable() const {
+    // The check reads /proc, which only exists on Unix. On Windows it always
+    // reports "not running", so it never blocks the user.
+#ifdef Q_OS_UNIX
+    return true;
+#else
+    return false;
+#endif
+}
+
 void Backend::copyToClipboard(const QString &text) {
     if (auto *clipboard = QGuiApplication::clipboard())
         clipboard->setText(text);

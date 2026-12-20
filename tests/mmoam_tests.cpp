@@ -38,6 +38,7 @@
 #include "dependencyresolver.h"
 #include "esolocator.h"
 #include "filepicker.h"
+#include "installpaths.h"
 #include "installer.h"
 #include "keybindings.h"
 #include "installedmodel.h"
@@ -48,6 +49,7 @@
 #include "translator.h"
 #include "tradersearch.h"
 #include "ttcmanager.h"
+#include "ttcservice.h"
 
 namespace {
 
@@ -1108,6 +1110,20 @@ private slots:
         QVERIFY(backend.candidates().isEmpty());
         QVERIFY(backend.addonDir().isEmpty());
         QVERIFY(backend.savedVariablesDir().isEmpty());
+    }
+
+    // The app can tell whether the game is running on Unix, but not on
+    // Windows, where the check always reports "not running". The UI uses
+    // this to say which of the two it is, instead of promising a check it
+    // does not do.
+    void backendReportsWhetherTheRunningCheckExists() {
+        QTemporaryDir config, home;
+        Backend backend(config.path(), home.path());
+#ifdef Q_OS_UNIX
+        QVERIFY(backend.esoRunningCheckAvailable());
+#else
+        QVERIFY(!backend.esoRunningCheckAvailable());
+#endif
     }
 
     // The typical path the Help view shows follows the platform: the Documents
@@ -2727,6 +2743,35 @@ private slots:
         QVERIFY2(manager.deleteBackup(newStamp), qPrintable(manager.error()));
         QVERIFY(!QFileInfo::exists(newStamp));
         QCOMPARE(manager.backups().size(), 2);
+    }
+
+    // The restore hint must not promise a check the app cannot do. On
+    // Windows it says so; on Unix it keeps the short instruction.
+    void backupsHintMatchesTheRunningCheck() {
+        QTemporaryDir dir;
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        AddonIndex index(dir.filePath("cache"));
+        BackupManager backupMgr(&index);
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/BackupsView.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *hint = engine.rootObjects().first()->findChild<QObject *>("backupsHint");
+        QVERIFY(hint);
+        const QString text = hint->property("text").toString();
+        QVERIFY(text.contains(QStringLiteral("Close The Elder Scrolls Online before restoring")));
+#ifdef Q_OS_UNIX
+        QVERIFY(!text.contains(QStringLiteral("cannot check")));
+#else
+        QVERIFY(text.contains(QStringLiteral("cannot check")));
+#endif
+        QCoreApplication::removeTranslator(&translator);
     }
 
     void backupsViewRendersEmptyAndPopulatedAndConfirms() {
@@ -4629,6 +4674,213 @@ private slots:
         QVERIFY(mgr.prepareHeadless());
         mgr.setMode("off");
         QCOMPARE(mgr.mode(), QString("off"));
+    }
+
+    // The Unix service commands must stay exactly what they always were:
+    // the systemd unit is enabled, disabled and queried with systemctl.
+    void ttcUnixServiceCommandsStayTheSame() {
+        QCOMPARE(ttcservice::unixEnableCommand(),
+                 QStringList({"systemctl", "--user", "enable", "--now", "mmoam-ttc.service"}));
+        QCOMPARE(ttcservice::unixDisableCommand(),
+                 QStringList({"systemctl", "--user", "disable", "--now", "mmoam-ttc.service"}));
+        QCOMPARE(ttcservice::unixStatusCommand(),
+                 QStringList({"systemctl", "--user", "is-active", "mmoam-ttc.service"}));
+    }
+
+    // The Windows service is a Scheduled Task. Its command lines are what
+    // the task scheduler actually runs, so they are checked here on every
+    // platform.
+    void ttcWindowsScheduledTaskCommands() {
+        const QStringList create = ttcservice::windowsEnableCommand();
+        QVERIFY(!create.isEmpty());
+        QCOMPARE(create.first(), QString("schtasks"));
+        QVERIFY(create.contains(QString("/Create")));
+        QVERIFY(create.contains(QString("/TN")));
+        QVERIFY(create.contains(QString("/TR")));
+        QVERIFY(create.contains(QString("/SC")));
+        QVERIFY(create.contains(QString("ONLOGON")));
+        QVERIFY(create.contains(QString("/IT")));
+        QVERIFY(create.contains(QString("/F")));
+        // The task runs this very executable, headless.
+        const int trIndex = create.indexOf(QString("/TR"));
+        QVERIFY(trIndex > 0);
+        const QString command = create.at(trIndex + 1);
+        QVERIFY(command.endsWith(QString(" --ttc-headless")));
+        QVERIFY(command.startsWith(QLatin1Char('\"')));
+        QVERIFY(command.contains(QString("mmoam")));
+
+        QCOMPARE(ttcservice::windowsRunCommand(),
+                 QStringList({"schtasks", "/Run", "/TN", "mmoam-ttc"}));
+        QCOMPARE(ttcservice::windowsDeleteCommand(),
+                 QStringList({"schtasks", "/Delete", "/TN", "mmoam-ttc", "/F"}));
+        const QStringList query = ttcservice::windowsQueryCommand();
+        QCOMPARE(query.first(), QString("schtasks"));
+        QVERIFY(query.contains(QString("/Query")));
+        QVERIFY(query.contains(QString("/FO")));
+        QVERIFY(query.contains(QString("LIST")));
+    }
+
+    // A Scheduled Task's state is read from its listing, because schtasks
+    // has no "is-active" equivalent.
+    void ttcWindowsScheduledTaskState() {
+        using ttcservice::State;
+        QCOMPARE(ttcservice::parseWindowsState(QString()), State::Unknown);
+        QCOMPARE(ttcservice::parseWindowsState(QString("Status:         Running\n")), State::Running);
+        QCOMPARE(ttcservice::parseWindowsState(QString("Status:         Ready\n")), State::Off);
+        // A disabled task never runs.
+        QCOMPARE(ttcservice::parseWindowsState(
+                     QString("Status:         Ready\nScheduled Task State:  Disabled\n")),
+                 State::Off);
+        QCOMPARE(ttcservice::parseWindowsState(
+                     QString("Status:         Running\nScheduled Task State:  Enabled\n")),
+                 State::Running);
+        // A task that does not exist is off, not unknown: nothing is
+        // scheduled.
+        QCOMPARE(ttcservice::parseWindowsState(
+                     QString("ERROR: The system cannot find the file specified.\n")),
+                 State::Off);
+        // A listing without a Status line says nothing.
+        QCOMPARE(ttcservice::parseWindowsState(QString("Folder: \\\nTaskName: mmoam-ttc\n")),
+                 State::Unknown);
+
+        QCOMPARE(ttcservice::stateName(State::Running), QString("running"));
+        QCOMPARE(ttcservice::stateName(State::Off), QString("off"));
+        QCOMPARE(ttcservice::stateName(State::Unknown), QString("unknown"));
+    }
+
+    // The headless entry point is the one the Scheduled Task runs, so it must
+    // not need a service manager: it only reads the settings and starts its
+    // timers.
+    void ttcHeadlessNeedsNoServiceManager() {
+        QTemporaryDir config, state;
+        TtcManager mgr(config.path(), state.path(), nullptr, true);
+        // Any command would be a failure here: the headless process does not
+        // talk to systemd or to the task scheduler.
+        mgr.setCommandRunner([](const QStringList &) { return -1; });
+        mgr.setCapturingCommandRunner([](const QStringList &, QString *) { return -1; });
+        mgr.setMode("persistent");
+        QCOMPARE(mgr.mode(), QString("persistent"));
+        QVERIFY(mgr.prepareHeadless());
+        QCOMPARE(mgr.mode(), QString("persistent"));
+    }
+
+    // The Windows service path is checked here on every platform: the
+    // manager uses a Scheduled Task there, and the commands it runs are the
+    // ones the task scheduler runs.
+    void ttcWindowsScheduledTaskIsUsedOnWindows() {
+        QTemporaryDir config, state;
+        TtcManager mgr(config.path(), state.path());
+        mgr.setForceWindows(true);
+        QVERIFY(mgr.usesScheduledTask());
+
+        QList<QStringList> calls;
+        mgr.setCommandRunner([&](const QStringList &args) {
+            calls << args;
+            return 0;
+        });
+
+        mgr.enableService();
+        QCOMPARE(calls.size(), 2);
+        // First the task is created (with the headless command), then it is
+        // started.
+        QVERIFY(calls.at(0).contains(QString("/Create")));
+        QVERIFY(calls.at(0).contains(QString("ONLOGON")));
+        QCOMPARE(calls.at(1), ttcservice::windowsRunCommand());
+        QCOMPARE(mgr.mode(), QString("persistent"));
+        QCOMPARE(mgr.serviceState(), QString("running"));
+
+        // Disabling deletes the task.
+        calls.clear();
+        mgr.disableService();
+        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.first(), ttcservice::windowsDeleteCommand());
+        QCOMPARE(mgr.mode(), QString("off"));
+        QCOMPARE(mgr.serviceState(), QString("off"));
+    }
+
+    // The state of the Scheduled Task is read from its listing, because
+    // schtasks has no "is-active" equivalent.
+    void ttcWindowsScheduledTaskStateIsReadFromTheListing() {
+        QTemporaryDir config, state;
+        TtcManager mgr(config.path(), state.path());
+        mgr.setForceWindows(true);
+
+        mgr.setCapturingCommandRunner([](const QStringList &, QString *output) {
+            if (output)
+                *output = QString("Status:         Running\n");
+            return 0;
+        });
+        mgr.refreshServiceState();
+        QCOMPARE(mgr.serviceState(), QString("running"));
+
+        mgr.setCapturingCommandRunner([](const QStringList &, QString *output) {
+            if (output)
+                *output = QString("Status:         Ready\n");
+            return 0;
+        });
+        mgr.refreshServiceState();
+        QCOMPARE(mgr.serviceState(), QString("off"));
+
+        // A task that does not exist is off, not unknown.
+        mgr.setCapturingCommandRunner([](const QStringList &, QString *output) {
+            if (output)
+                *output = QString("ERROR: The system cannot find the file specified.\n");
+            return 1;
+        });
+        mgr.refreshServiceState();
+        QCOMPARE(mgr.serviceState(), QString("off"));
+
+        // A listing that cannot be read at all is unknown, and an unknown
+        // state never turns persistent mode off.
+        mgr.setCapturingCommandRunner([](const QStringList &, QString *) { return -1; });
+        mgr.refreshServiceState();
+        QCOMPARE(mgr.serviceState(), QString("unknown"));
+    }
+
+    // A task whose command is longer than schtasks allows is not created,
+    // and the app says so instead of failing silently.
+    void ttcWindowsTaskCommandHasALengthLimit() {
+        // The command is built from the running executable, so it is short
+        // in the test binary; the limit is checked on the builder itself.
+        QVERIFY(ttcservice::windowsTaskCommand().size() <= 262);
+        QVERIFY(!ttcservice::windowsEnableCommand().isEmpty());
+        // The quoted path and the flag are what the task runs.
+        QVERIFY(ttcservice::windowsTaskCommand().contains(QString("--ttc-headless")));
+        QVERIFY(ttcservice::windowsTaskCommand().startsWith(QLatin1Char('\"')));
+        QVERIFY(ttcservice::windowsTaskCommand().endsWith(QString("--ttc-headless")));
+    }
+
+    // The Windows install rules are the ones the file system enforces, and
+    // they are checked here on every platform.
+    void installerWindowsPathRules() {
+        // The Unix rules are unchanged.
+        QVERIFY(installpaths::isSafeArchivePath(false, QString("Foo/Bar.lua")));
+        QVERIFY(!installpaths::isSafeArchivePath(false, QString("../escape")));
+        QVERIFY(!installpaths::isSafeArchivePath(false, QString("/absolute")));
+        QVERIFY(!installpaths::isSafeArchivePath(false, QString("C:/drive")));
+        QVERIFY(!installpaths::isSafeArchivePath(false, QString("back\\slash")));
+        QVERIFY(!installpaths::isSafeArchivePath(false, QString("a/../b")));
+
+        // Windows adds the names and characters it refuses.
+        QVERIFY(installpaths::isSafeArchivePath(true, QString("Foo/Bar.lua")));
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("Foo/Bar?.lua")));
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("Foo/Bar*.lua")));
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("Foo/Bar<1>.lua")));
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("Foo/Bar|1.lua")));
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("Foo/Bar\"1.lua")));
+        // The device names Windows reserves cannot be created there.
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("NUL")));
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("CON.txt")));
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("Foo/AUX")));
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("Foo/COM1")));
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("Foo/LPT9.lua")));
+        // A name that ends in a space or a period would land under a
+        // different name than the add-on expects.
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("Foo/Bar ")));
+        QVERIFY(!installpaths::isSafeArchivePath(true, QString("Foo/Bar.")));
+        // A normal name is not a device name.
+        QVERIFY(installpaths::isSafeArchivePath(true, QString("Foo/Console")));
+        QVERIFY(installpaths::isSafeArchivePath(true, QString("Foo/COM10")));
     }
 
 
