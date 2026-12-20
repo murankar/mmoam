@@ -41,11 +41,33 @@ double luminance(const QColor &c) {
     return .2126 * linear(c.redF()) + .7152 * linear(c.greenF()) + .0722 * linear(c.blueF());
 }
 
+// Omarchy's live theme lives in the user's state directory. It only exists
+// on Linux; elsewhere there is no theme to follow, so the app keeps its own
+// fallback palette (and the caller may still pass a directory explicitly).
+QString omarchyThemeDirectory() {
+#ifdef Q_OS_LINUX
+    return QDir::homePath() + "/.local/state/omarchy/current";
+#else
+    return QString();
+#endif
+}
+
+// Hyprland is a Linux-only compositor; its rounding query needs hyprctl,
+// which exists nowhere else.
+QString hyprctlExecutable(bool hyprland) {
+#ifdef Q_OS_LINUX
+    return hyprland ? QStandardPaths::findExecutable("hyprctl") : QString();
+#else
+    Q_UNUSED(hyprland);
+    return QString();
+#endif
+}
+
 } // namespace
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
     : QObject(parent),
-      m_directory(directory.isEmpty() ? QDir::homePath() + "/.local/state/omarchy/current" : directory) {
+      m_directory(directory.isEmpty() ? omarchyThemeDirectory() : directory) {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(80);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
@@ -56,7 +78,7 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     // overrides can both set, so ask hyprctl rather than reading its config.
     // Without Hyprland the corners stay sharp, like Omarchy's default.
     const bool hyprland = directory.isEmpty() && !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE");
-    m_hyprctl = !hyprctl.isEmpty() ? hyprctl : hyprland ? QStandardPaths::findExecutable("hyprctl") : QString();
+    m_hyprctl = !hyprctl.isEmpty() ? hyprctl : hyprctlExecutable(hyprland);
     m_roundingTimeout.setSingleShot(true);
     m_roundingTimeout.setInterval(500);
     connect(&m_roundingTimeout, &QTimer::timeout, &m_roundingProcess, &QProcess::kill);
@@ -190,6 +212,15 @@ void Theme::reload() {
     const auto paths = m_watcher.files() + m_watcher.directories();
     if (!paths.isEmpty())
         m_watcher.removePaths(paths);
+
+    // Without a theme directory (no Omarchy on this platform) there is
+    // nothing to watch and no colors to read: the fallback palette stands.
+    if (m_directory.isEmpty()) {
+        m_baseColors.clear();
+        m_baseLight = false;
+        recompute();
+        return;
+    }
 
     // A theme switch replaces symlinks and files, so watch the parents too and
     // re-arm after every change. Watching the nearest existing ancestor means

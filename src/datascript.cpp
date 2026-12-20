@@ -16,6 +16,7 @@
 
 namespace {
 
+#ifdef Q_OS_UNIX
 bool isRunningEsoName(const QString &name) {
     return name.compare(QStringLiteral("eso64.exe"), Qt::CaseInsensitive) == 0
            || name.compare(QStringLiteral("eso64"), Qt::CaseInsensitive) == 0
@@ -41,10 +42,73 @@ bool defaultEsoRunning() {
     }
     return false;
 }
+#else
+// Windows has no /proc. The equivalent check (is the game running?) is not
+// implemented yet, so the guard reports "not running" and never blocks the
+// user. Nothing else depends on this: the runner only uses it to refuse a
+// data script while the game holds files open.
+bool defaultEsoRunning() {
+    return false;
+}
+#endif
 
 constexpr int kMaxOutputLines = 2000;
 
 } // namespace
+
+namespace datascript {
+
+QStringList scriptNames() {
+#ifdef Q_OS_UNIX
+    return {QStringLiteral("DownloadNewData.sh"), QStringLiteral("DownloadNewData.ps1"),
+            QStringLiteral("DownloadNewData.bat")};
+#else
+    return {QStringLiteral("DownloadNewData.ps1"), QStringLiteral("DownloadNewData.bat"),
+            QStringLiteral("DownloadNewData.cmd"), QStringLiteral("DownloadNewData.sh")};
+#endif
+}
+
+bool isRunnable(const QString &path) {
+    const QString suffix = QFileInfo(path).suffix().toLower();
+#ifdef Q_OS_UNIX
+    // /bin/sh runs a .sh script whatever its permissions say.
+    return suffix == QStringLiteral("sh");
+#else
+    // PowerShell and cmd.exe run these; a .sh needs a shell this app has no
+    // portable way to provide on Windows.
+    return suffix == QStringLiteral("ps1") || suffix == QStringLiteral("bat") || suffix == QStringLiteral("cmd");
+#endif
+}
+
+QString programFor(const QString &path) {
+    const QString suffix = QFileInfo(path).suffix().toLower();
+#ifdef Q_OS_UNIX
+    Q_UNUSED(path);
+    Q_UNUSED(suffix);
+    return QStringLiteral("/bin/sh");
+#else
+    if (suffix == QStringLiteral("ps1"))
+        return QStringLiteral("powershell.exe");
+    return QStringLiteral("cmd.exe");
+#endif
+}
+
+QStringList argumentsFor(const QString &path) {
+    const QString suffix = QFileInfo(path).suffix().toLower();
+#ifdef Q_OS_UNIX
+    Q_UNUSED(suffix);
+    return {path};
+#else
+    if (suffix == QStringLiteral("ps1"))
+        return {QStringLiteral("-NoProfile"), QStringLiteral("-ExecutionPolicy"), QStringLiteral("Bypass"),
+                QStringLiteral("-File"), path};
+    // cmd.exe needs the call built as one string, and quotes the path so a
+    // space in the folder name does not split it.
+    return {QStringLiteral("/c"), QStringLiteral("\"%1\"").arg(path)};
+#endif
+}
+
+} // namespace datascript
 
 DataScriptRunner::DataScriptRunner(QObject *parent) : QObject(parent) {}
 
@@ -54,8 +118,8 @@ DataScriptRunner::~DataScriptRunner() {
     QProcess *process = m_process;
     m_process = nullptr;
     process->disconnect(this);
-    const qint64 pid = process->processId();
 #ifdef Q_OS_UNIX
+    const qint64 pid = process->processId();
     if (pid > 0)
         ::kill(-static_cast<pid_t>(pid), SIGKILL);
     else
@@ -196,8 +260,9 @@ void DataScriptRunner::run(const QString &scriptPath, const QString &addonDir,
 
     setRunning(true);
     // /bin/sh ignores a missing executable bit on the script, so downloads
-    // unzipped without permissions still run.
-    process->start(QStringLiteral("/bin/sh"), {QFileInfo(scriptPath).absoluteFilePath()});
+    // unzipped without permissions still run. On Windows the script's own
+    // extension decides the interpreter.
+    process->start(datascript::programFor(scriptPath), datascript::argumentsFor(scriptPath));
 }
 
 void DataScriptRunner::cancel() {
@@ -205,8 +270,8 @@ void DataScriptRunner::cancel() {
         return;
     m_cancelled = true;
     QProcess *process = m_process;
-    const qint64 pid = process->processId();
 #ifdef Q_OS_UNIX
+    const qint64 pid = process->processId();
     if (pid > 0)
         ::kill(-static_cast<pid_t>(pid), SIGTERM);
     else

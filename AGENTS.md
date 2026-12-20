@@ -149,6 +149,8 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   `bbcode` (ESOUI BBCode →
   plain text), `keybindings` (action registry, persistence, conflicts),
   `portalfilepicker` + `filepicker.h` (XDG portal folder picker + fallback),
+  `nativefilepicker` + `filepicker.h` (Qt's own folder picker; built on
+  Windows, where there is no desktop portal),
   `theme` (live palette/window rounding), `translator` (live locale, catalogs),
   `logging` (message handler, log categories, state-dir resolver).
 - QML views: `Main.qml` (shell, sidebar, settings/about dialogs, shortcuts),
@@ -340,6 +342,18 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   theme/Hyprland, BBCode, details cache and QML view states are all covered.
 - CI (`.github/workflows/test.yml`) runs in an Arch container as an
   unprivileged user under `dbus-run-session` with `en_US.UTF-8`.
+- **Unix-only cases** (they need a POSIX shell script, a symlink, Unix file
+  modes or a Linux-only install layout) skip themselves on Windows with
+  `QSKIP`, through the `isUnix()` helper and the `unixOnlyReason()` text.
+  They are: `settingsSaveIsAtomic`, `detectsSteamLibrariesAndWine`,
+  `themeAsksHyprlandAgainOnlyWhenItReloads`,
+  `themeReachesHyprlandOnceItListens`,
+  `installerWorksThroughSymlinkedAddonDir`,
+  `installerExtractsRestrictiveZipPermissions`,
+  `dataScriptRunnerCancelKillsSleepingScript`. The last half of
+  `removeFlowBacksUpDeletesAndAbortsOnBackupFailure` (the "backup cannot be
+  made" part) is Unix-only for the same reason. No Linux assertion was
+  weakened for this.
 
 ## 9. Deferred / next steps
 
@@ -375,8 +389,24 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   because Steam libraries (`libraryfolders.vdf`) and the user-chosen backup
   folder can be anywhere on disk; `packaging/flatpak/README.md` documents the
   narrower alternative.
-- **Windows support**: the Qt 6/C++ core is portable; a port needs Windows ESO
-  path detection (Documents\Elder Scrolls Online\live\AddOns, OneDrive-redirected
+- **Windows support**: the Qt 6/C++ core is portable. **Phase 1 (compile and
+  start) is done in the tree**: `CMakeLists.txt` requires and links `Qt6::DBus`
+  only on Unix and `Qt6::Widgets` only elsewhere; `src/portalfilepicker.*` is
+  built only on Unix and `src/nativefilepicker.*` (Qt's own
+  `QFileDialog::getExistingDirectory`) only off Unix — `main.cpp` picks the
+  one that exists through `makeFilePicker()`; the Omarchy theme probe and the
+  `hyprctl` rounding query are `Q_OS_LINUX`-only and elsewhere the fallback
+  palette stands; `datascript::scriptNames()/isRunnable()/programFor()/
+  argumentsFor()` pick `/bin/sh` on Unix and `powershell.exe` (`.ps1`) or
+  `cmd.exe` (`.bat`/`.cmd`) on Windows; the POSIX-only test cases skip
+  themselves on Windows with `QSKIP` (the helper is `isUnix()`).
+  **Documented Windows no-ops so far**: the "is ESO running" check has no
+  Windows equivalent yet (`BackupManager::defaultEsoRunning()` and
+  `datascript.cpp`'s copy report "not running", which never blocks the user);
+  the persistent TTC service still calls `systemctl --user`, so it does
+  nothing on Windows; ESO path detection is still Linux/Proton-only, so the
+  add-on folder must be picked by hand. **Still to do**: Windows ESO path
+  detection (Documents\Elder Scrolls Online\live\AddOns, OneDrive-redirected
   Documents), a Scheduled Task instead of systemd for persistent TTC mode,
   MSI/portable-zip packaging and Windows CI.
 - **KDE/GNOME portability**: no KDE base dependency; outside Omarchy the app

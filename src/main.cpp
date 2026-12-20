@@ -15,6 +15,7 @@
 #include <QUrl>
 
 #include <iostream>
+#include <memory>
 
 #include "addondetails.h"
 #include "addonindex.h"
@@ -26,17 +27,35 @@
 #include "installedmodel.h"
 #include "keybindings.h"
 #include "logging.h"
-#include "portalfilepicker.h"
 #include "pricesearch.h"
 #include "theme.h"
 #include "translator.h"
 #include "tradersearch.h"
 #include "ttcmanager.h"
 
+// One of the two pickers is built per platform: the XDG desktop portal on
+// Unix-like systems, Qt's own directory dialog everywhere else.
+#ifdef Q_OS_UNIX
+#include "portalfilepicker.h"
+#else
+#include "nativefilepicker.h"
+#endif
+
 namespace {
 // One source of truth: QML reads Qt.application.version and --version prints
 // the same string.
 constexpr const char *kVersion = "0.1.0";
+
+// The directory chooser for this platform: the XDG desktop portal where it
+// exists, Qt's own dialog everywhere else. One place decides, so the rest of
+// the app only sees the FilePicker interface.
+std::unique_ptr<FilePicker> makeFilePicker() {
+#ifdef Q_OS_UNIX
+    return std::make_unique<PortalFilePicker>();
+#else
+    return std::make_unique<NativeFilePicker>();
+#endif
+}
 
 // QML visual children are not necessarily QObject children, so the harness
 // finds panes by walking the item tree.
@@ -162,9 +181,10 @@ int main(int argc, char *argv[]) {
     // started from this callback; installs and updates trigger their own
     // rescan inside InstalledModel.
     QObject::connect(&addonIndex, &AddonIndex::refreshed, &installed, [&] { installed.refresh(); });
-    // Directory picks go through the XDG portal, never Qt's own dialog.
-    PortalFilePicker picker;
-    backend.setFilePicker(&picker);
+    // Directory picks go through the XDG portal on Unix-like systems, and
+    // through Qt's own directory dialog everywhere else (Windows).
+    std::unique_ptr<FilePicker> picker = makeFilePicker();
+    backend.setFilePicker(picker.get());
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

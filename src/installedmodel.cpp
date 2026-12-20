@@ -2,6 +2,7 @@
 
 #include "addonindex.h"
 #include "backup.h"
+#include "datascript.h"
 #include "dependencyresolver.h"
 #include "installer.h"
 #include "manifest.h"
@@ -114,20 +115,13 @@ struct DataScriptInfo {
 };
 
 // Some add-ons (HarvestMapData and friends) ship DownloadNewData scripts in
-// their root. Prefer .sh on Linux, otherwise .ps1 then .bat; only a Linux .sh
-// can be run by this app.
+// their root. The names to look for, and which of them this platform can
+// run, are decided by datascript::scriptNames() and datascript::isRunnable().
 DataScriptInfo findDataScript(const QString &addonDir, const QStringList &folders) {
     DataScriptInfo result;
     if (addonDir.isEmpty())
         return result;
-#ifdef Q_OS_LINUX
-    const QStringList names{QStringLiteral("DownloadNewData.sh"), QStringLiteral("DownloadNewData.ps1"),
-                            QStringLiteral("DownloadNewData.bat")};
-#else
-    const QStringList names{QStringLiteral("DownloadNewData.ps1"), QStringLiteral("DownloadNewData.bat"),
-                            QStringLiteral("DownloadNewData.sh")};
-#endif
-    for (const QString &wanted : names) {
+    for (const QString &wanted : datascript::scriptNames()) {
         for (const QString &folder : folders) {
             const QString dirPath = addonDir + QLatin1Char('/') + folder;
             const QStringList entries = QDir(dirPath).entryList(QDir::Files);
@@ -135,11 +129,7 @@ DataScriptInfo findDataScript(const QString &addonDir, const QStringList &folder
                 if (entry.compare(wanted, Qt::CaseInsensitive) != 0)
                     continue;
                 result.path = QFileInfo(dirPath + QLatin1Char('/') + entry).absoluteFilePath();
-#ifdef Q_OS_LINUX
-                result.runnable = wanted.endsWith(QStringLiteral(".sh"), Qt::CaseInsensitive);
-#else
-                result.runnable = false;
-#endif
+                result.runnable = datascript::isRunnable(result.path);
                 return result;
             }
         }

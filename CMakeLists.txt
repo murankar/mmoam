@@ -9,16 +9,43 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Concurrent Core Gui Network Qml Quick QuickControls2 DBus Test)
+find_package(Qt6 REQUIRED COMPONENTS Concurrent Core Gui Network Qml Quick QuickControls2 Test)
+
+# The XDG desktop-portal picker talks over D-Bus, so it only exists on
+# Unix-like systems. Windows uses Qt's own directory dialog instead, which
+# lives in Qt Widgets, so the other platform never needs the DBus or the
+# Widgets module.
+if(UNIX)
+  find_package(Qt6 REQUIRED COMPONENTS DBus)
+  set(mmoam_has_portal TRUE)
+else()
+  find_package(Qt6 REQUIRED COMPONENTS Widgets)
+  set(mmoam_has_portal FALSE)
+endif()
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
 file(GLOB mmoam_sources CONFIGURE_DEPENDS src/*.cpp src/*.h)
 list(REMOVE_ITEM mmoam_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
+if(mmoam_has_portal)
+  # The native picker is not built here, so its header goes too: AUTOMOC
+  # would otherwise generate moc code for a class that is never defined.
+  list(REMOVE_ITEM mmoam_sources
+    ${CMAKE_SOURCE_DIR}/src/nativefilepicker.cpp ${CMAKE_SOURCE_DIR}/src/nativefilepicker.h)
+else()
+  # Same the other way round: no portal client here, so no portal header.
+  list(REMOVE_ITEM mmoam_sources
+    ${CMAKE_SOURCE_DIR}/src/portalfilepicker.cpp ${CMAKE_SOURCE_DIR}/src/portalfilepicker.h)
+endif()
 add_library(mmoam_core STATIC ${mmoam_sources})
 target_include_directories(mmoam_core PUBLIC src)
 target_link_libraries(mmoam_core PUBLIC
-  Qt6::Concurrent Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus archive)
+  Qt6::Concurrent Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 archive)
+if(mmoam_has_portal)
+  target_link_libraries(mmoam_core PUBLIC Qt6::DBus)
+else()
+  target_link_libraries(mmoam_core PUBLIC Qt6::Widgets)
+endif()
 target_compile_options(mmoam_core PUBLIC -Wall -Wextra)
 
 add_executable(mmoam src/main.cpp src/resources.qrc)

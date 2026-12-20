@@ -55,6 +55,46 @@ bool write(const QString &path, const QByteArray &contents) {
     return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
 }
 
+// Some cases only make sense on Unix-like systems: they need a POSIX shell
+// script, a symlink, Unix file modes, or a Linux-only install layout. They
+// skip themselves on Windows instead of failing there.
+bool isUnix() {
+#ifdef Q_OS_UNIX
+    return true;
+#else
+    return false;
+#endif
+}
+
+// The reason a Unix-only case gives when it skips.
+const char *unixOnlyReason() {
+    return "This case needs a Unix shell script, symlinks, Unix file modes or a "
+           "Linux-only install layout; it does not apply to Windows.";
+}
+
+// The script an add-on's DownloadNewData fixture is written as on this
+// platform, so the runner has something it can actually start. The body is
+// shell on Unix and PowerShell on Windows, and it prints a marker line and
+// leaves a file behind, which the cases below look for.
+QByteArray dataScriptFixture(const QString &body) {
+#ifdef Q_OS_UNIX
+    return "#!/bin/sh\n" + body.toUtf8();
+#else
+    Q_UNUSED(body);
+    return "Write-Output \"hello\"\n"
+           "New-Item -ItemType File -Path \"ran.marker\" -Force | Out-Null\n";
+#endif
+}
+
+// The file name a DownloadNewData fixture gets on this platform.
+QString dataScriptFileName() {
+#ifdef Q_OS_UNIX
+    return QStringLiteral("DownloadNewData.sh");
+#else
+    return QStringLiteral("DownloadNewData.ps1");
+#endif
+}
+
 QByteArray content(const QString &path) {
     QFile file(path);
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
@@ -88,12 +128,21 @@ QQuickItem *visibleItem(QQuickItem *from, const QString &name) {
     return nullptr;
 }
 
+// A stand-in for hyprctl: it records every call and answers with the
+// response file. On Unix it is a shell script, on Windows a batch file.
 QString fakeHyprctl(const QString &directory) {
+#ifdef Q_OS_UNIX
     const QString command = directory + "/hyprctl";
     write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
                        + "/response.json'\n");
     QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     return command;
+#else
+    const QString command = directory + "/hyprctl.cmd";
+    write(command, "@echo off\r\necho.>> \"" + directory.toUtf8() + "\\calls\"\r\n"
+                   "type \"" + directory.toUtf8() + "\\response.json\"\r\n");
+    return command;
+#endif
 }
 
 QJsonObject readCatalog(const QString &path) {
@@ -835,6 +884,10 @@ private slots:
     }
 
     void settingsSaveIsAtomic() {
+        // The case makes the settings folder unwritable with Unix file
+        // modes, which Windows has no equivalent for (there the ACL decides).
+        if (!isUnix())
+            QSKIP(unixOnlyReason());
         QTemporaryDir config, home;
         const QString addon = home.filePath("ESO/live/AddOns");
         QVERIFY(makeAddonDir(addon));
@@ -901,6 +954,8 @@ private slots:
     }
 
     void detectsSteamLibrariesAndWine() {
+        if (!isUnix())
+            QSKIP(unixOnlyReason());
         QTemporaryDir config, home, extra;
         const QString first = esoRoot(home.filePath(".local/share/Steam"));
         QVERIFY(makeAddonDir(first + "/live/AddOns"));
@@ -1008,6 +1063,8 @@ private slots:
     }
 
     void themeAsksHyprlandAgainOnlyWhenItReloads() {
+        if (!isUnix())
+            QSKIP(unixOnlyReason());
         QTemporaryDir dir, hypr;
         const QString command = fakeHyprctl(hypr.path());
         QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
@@ -1033,6 +1090,8 @@ private slots:
     }
 
     void themeReachesHyprlandOnceItListens() {
+        if (!isUnix())
+            QSKIP(unixOnlyReason());
         QTemporaryDir dir, hypr;
         const QString command = fakeHyprctl(hypr.path());
         QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
@@ -1346,6 +1405,8 @@ private slots:
     }
 
     void installerWorksThroughSymlinkedAddonDir() {
+        if (!isUnix())
+            QSKIP(unixOnlyReason());
         QTemporaryDir cache, home;
         const QString addon = home.filePath("ESO/live/AddOns");
         const QString link = home.filePath("link-to-addons");
@@ -1644,7 +1705,11 @@ private slots:
         QCOMPARE(record.value("type").toString(), QString("remove"));
         QCOMPARE(record.value("uid").toString(), QString("2"));
 
-        // If the backup cannot be made, nothing is deleted.
+        // If the backup cannot be made, nothing is deleted. The folder is
+        // made unwritable with Unix file modes; Windows has no equivalent
+        // here (its ACL decides), so this half only runs on Unix.
+        if (!isUnix())
+            return;
         QVERIFY(writeAddonManifest(addon, "DressingRoom", "Dressing Room", "2.0"));
         installed.refresh();
         QCOMPARE(installed.count(), 1);
@@ -6661,6 +6726,8 @@ end
     }
 
     void installerExtractsRestrictiveZipPermissions() {
+        if (!isUnix())
+            QSKIP(unixOnlyReason());
         QTemporaryDir cache, home;
         const QString addon = home.filePath("ESO/live/AddOns");
         const QString backups = home.filePath("backups");
@@ -8547,15 +8614,25 @@ end
             return QVariantMap();
         };
 
+        // Unix runs the .sh script and ignores the .bat; Windows does the
+        // other way round. Each platform finds the script it can run, and
+        // reports the other one as present but not runnable.
         const QVariantMap sh = rowFor("ShAddon");
-        QCOMPARE(sh.value("dataScript").toString(),
-                 QFileInfo(addon + "/ShAddon/DownloadNewData.sh").absoluteFilePath());
-        QCOMPARE(sh.value("dataScriptRunnable").toBool(), true);
-
         const QVariantMap bat = rowFor("BatAddon");
-        QVERIFY(bat.value("dataScript").toString().endsWith("downloadnewdata.BAT", Qt::CaseInsensitive));
-        QCOMPARE(bat.value("dataScriptRunnable").toBool(), false);
+        if (isUnix()) {
+            QCOMPARE(sh.value("dataScript").toString(),
+                     QFileInfo(addon + "/ShAddon/DownloadNewData.sh").absoluteFilePath());
+            QCOMPARE(sh.value("dataScriptRunnable").toBool(), true);
+            QVERIFY(bat.value("dataScript").toString().endsWith("downloadnewdata.BAT", Qt::CaseInsensitive));
+            QCOMPARE(bat.value("dataScriptRunnable").toBool(), false);
+        } else {
+            QCOMPARE(sh.value("dataScript").toString(), QString());
+            QCOMPARE(sh.value("dataScriptRunnable").toBool(), false);
+            QVERIFY(bat.value("dataScript").toString().endsWith("downloadnewdata.BAT", Qt::CaseInsensitive));
+            QCOMPARE(bat.value("dataScriptRunnable").toBool(), true);
+        }
 
+        // A folder with no script at all never has one.
         const QVariantMap plain = rowFor("PlainAddon");
         QVERIFY(plain.value("dataScript").toString().isEmpty());
         QCOMPARE(plain.value("dataScriptRunnable").toBool(), false);
@@ -8566,8 +8643,8 @@ end
         const QString addon = dir.filePath("AddOns");
         const QString backups = dir.filePath("backups");
         QVERIFY(QDir().mkpath(addon + "/DataAddon"));
-        const QString script = addon + "/DataAddon/DownloadNewData.sh";
-        QVERIFY(write(script, "#!/bin/sh\ntouch ran.marker\n"));
+        const QString script = addon + "/DataAddon/" + dataScriptFileName();
+        QVERIFY(write(script, dataScriptFixture("touch ran.marker\n")));
 
         DataScriptRunner runner;
         runner.setEsoRunningChecker([] { return true; });
@@ -8586,8 +8663,8 @@ end
         const QString addon = dir.filePath("AddOns");
         const QString backups = dir.filePath("backups");
         QVERIFY(QDir().mkpath(addon + "/DataAddon"));
-        const QString script = addon + "/DataAddon/DownloadNewData.sh";
-        QVERIFY(write(script, "#!/bin/sh\necho hello\ntouch ran.marker\n"));
+        const QString script = addon + "/DataAddon/" + dataScriptFileName();
+        QVERIFY(write(script, dataScriptFixture("echo hello\ntouch ran.marker\n")));
 
         DataScriptRunner runner;
         runner.setEsoRunningChecker([] { return false; });
@@ -8596,7 +8673,7 @@ end
         QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
         QVERIFY(finished.first().at(0).toBool());
         QVERIFY(!runner.running());
-        QCOMPARE(runner.scriptName(), QString("DownloadNewData.sh"));
+        QCOMPARE(runner.scriptName(), dataScriptFileName());
         QVERIFY(runner.error().isEmpty());
         QVERIFY(runner.output().contains("hello"));
         QVERIFY(QFileInfo::exists(addon + "/DataAddon/ran.marker"));
@@ -8604,7 +8681,7 @@ end
         const QStringList stamps = QDir(backups + "/addons").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
         QCOMPARE(stamps.size(), 1);
         const QString stampDir = backups + "/addons/" + stamps.first();
-        QVERIFY(QFileInfo::exists(stampDir + "/DataAddon/DownloadNewData.sh"));
+        QVERIFY(QFileInfo::exists(stampDir + "/DataAddon/" + dataScriptFileName()));
         const QJsonObject record = backup::readManifest(stampDir);
         QCOMPARE(record.value("type").toString(), QString("pre-script"));
         QVERIFY(record.contains("uid"));
@@ -8616,6 +8693,11 @@ end
     }
 
     void dataScriptRunnerCancelKillsSleepingScript() {
+        // The runner puts the script in its own process group on Unix and
+        // kills the group, which is what this case checks. Windows has no
+        // process groups, so the case only runs on Unix.
+        if (!isUnix())
+            QSKIP(unixOnlyReason());
         QTemporaryDir dir;
         const QString addon = dir.filePath("AddOns");
         const QString backups = dir.filePath("backups");
@@ -8642,8 +8724,8 @@ end
         const QString backups = dir.filePath("backups");
         writeFixture(cache);
         QVERIFY(writeAddonManifest(addon, "SkyUI", "SkyUI", "1.0"));
-        const QString script = addon + "/SkyUI/DownloadNewData.sh";
-        QVERIFY(write(script, "#!/bin/sh\necho hi\n"));
+        const QString script = addon + "/SkyUI/" + dataScriptFileName();
+        QVERIFY(write(script, dataScriptFixture("echo hi\n")));
         QVERIFY(writeAddonManifest(addon, "DressingRoom", "Dressing Room", "1.0"));
 
         Translator translator(dir.filePath("language"));
@@ -8723,7 +8805,7 @@ end
         QTRY_VERIFY(confirm->property("opened").toBool());
         auto *message = window->findChild<QObject *>("updateDataConfirmMessage");
         QVERIFY(message);
-        QVERIFY(message->property("text").toString().contains("DownloadNewData.sh"));
+        QVERIFY(message->property("text").toString().contains(dataScriptFileName()));
         auto *runButton = window->findChild<QObject *>("updateDataRunButton");
         QVERIFY(runButton);
         QVERIFY(QMetaObject::invokeMethod(runButton, "clicked"));

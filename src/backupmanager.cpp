@@ -36,11 +36,13 @@ QString kindOf(const QString &type) {
     return QStringLiteral("unknown");
 }
 
+#ifdef Q_OS_UNIX
 bool isRunningEso(const QString &name) {
     return name.compare(QStringLiteral("eso64.exe"), Qt::CaseInsensitive) == 0
            || name.compare(QStringLiteral("eso64"), Qt::CaseInsensitive) == 0
            || name.compare(QStringLiteral("eso"), Qt::CaseInsensitive) == 0;
 }
+#endif
 
 } // namespace
 
@@ -114,6 +116,7 @@ void BackupManager::setReinstallRequest(std::function<void(const QStringList &)>
 }
 
 bool BackupManager::defaultEsoRunning() {
+#ifdef Q_OS_UNIX
     QDirIterator processes(QStringLiteral("/proc"), {QStringLiteral("[0-9]*")},
                            QDir::Dirs | QDir::NoDotAndDotDot);
     while (processes.hasNext()) {
@@ -129,6 +132,12 @@ bool BackupManager::defaultEsoRunning() {
         }
     }
     return false;
+#else
+    // Windows has no /proc, so the running-game check has no equivalent here
+    // yet. It reports "not running", which never blocks the user; the check
+    // is injectable, so this only affects the default.
+    return false;
+#endif
 }
 
 bool BackupManager::esoRunning() const {

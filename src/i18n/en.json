@@ -45,6 +45,7 @@
   "Open website": "Open website",
   "Close": "Close",
   "Select": "Select",
+  "Select a folder": "Select a folder",
   "The XDG desktop portal file chooser is not available.": "The XDG desktop portal file chooser is not available.",
   "Could not listen for the portal file picker response.": "Could not listen for the portal file picker response.",
   "The portal file picker failed: %1": "The portal file picker failed: %1",

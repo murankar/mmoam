@@ -45,6 +45,7 @@
   "Open website": "Åbn hjemmeside",
   "Close": "Luk",
   "Select": "Vælg",
+  "Select a folder": "Vælg en mappe",
   "The XDG desktop portal file chooser is not available.": "XDG-portalens filvælger er ikke tilgængelig.",
   "Could not listen for the portal file picker response.": "Kunne ikke lytte efter portalens svar.",
   "The portal file picker failed: %1": "Portalens filvælger mislykkedes: %1",
