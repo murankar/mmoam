@@ -56,12 +56,15 @@ Item {
             }
 
             // a) Keyboard shortcuts, grouped by scope and always in sync.
-            Label {
+            CollapsibleSection {
+                id: shortcutsSection
+                sectionId: "help.shortcuts"
+                title: qsTr("Keyboard shortcuts")
+                collapsed: backend.collapsedSections[sectionId] === true
+                onToggleRequested: backend.toggleSection(sectionId)
                 Layout.fillWidth: true
-                text: qsTr("Keyboard shortcuts")
-                font.bold: true
-                color: theme.accent
-            }
+                Layout.minimumWidth: 0
+
             Repeater {
                 model: helpView.scopes
                 delegate: ColumnLayout {
@@ -99,15 +102,18 @@ Item {
                     }
                 }
             }
+            }
 
             // b) Removal rules, stated plainly before anything is deleted.
-            Label {
+            CollapsibleSection {
+                id: removalSection
+                sectionId: "help.removal"
+                title: qsTr("How removal works")
+                collapsed: backend.collapsedSections[sectionId] === true
+                onToggleRequested: backend.toggleSection(sectionId)
                 Layout.fillWidth: true
-                Layout.topMargin: 8
-                text: qsTr("How removal works")
-                font.bold: true
-                color: theme.accent
-            }
+                Layout.minimumWidth: 0
+
             Label {
                 Layout.fillWidth: true
                 objectName: "removalInstructions"
@@ -127,15 +133,18 @@ Item {
                 color: theme.colors.light_foreground || theme.foreground
                 text: qsTr("Every outcome is explained in the status: which folders were backed up and removed, and which libraries were kept.")
             }
+            }
 
             // c) Paths, all selectable and each with a Copy button.
-            Label {
+            CollapsibleSection {
+                id: pathsSection
+                sectionId: "help.paths"
+                title: qsTr("Paths")
+                collapsed: backend.collapsedSections[sectionId] === true
+                onToggleRequested: backend.toggleSection(sectionId)
                 Layout.fillWidth: true
-                Layout.topMargin: 8
-                text: qsTr("Paths")
-                font.bold: true
-                color: theme.accent
-            }
+                Layout.minimumWidth: 0
+
             Repeater {
                 model: helpView.pathRows
                 delegate: ColumnLayout {
@@ -169,6 +178,7 @@ Item {
                         }
                     }
                 }
+            }
             }
             Item { Layout.fillHeight: true }
         }

@@ -34,6 +34,8 @@ public:
     QVariantMap colors() const;
     bool light() const { return m_light; }
     int radius() const { return m_radius; }
+    // Overlays user colors on top of the Omarchy palette when enabled.
+    void setCustomTheme(bool enabled, const QVariantMap &overrides);
 
     struct Palette {
         QHash<QString, QColor> colors;
@@ -47,10 +49,15 @@ signals:
 private:
     QColor color(const QString &key) const;
     void reload();
+    void recompute();
     void refreshRounding();
 
     QString m_directory;
+    QHash<QString, QColor> m_baseColors;
+    bool m_baseLight = false;
     QHash<QString, QColor> m_colors;
+    bool m_customEnabled = false;
+    QHash<QString, QColor> m_customColors;
     bool m_light = false;
     QFileSystemWatcher m_watcher;
     QTimer m_debounce;

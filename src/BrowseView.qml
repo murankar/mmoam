@@ -277,10 +277,17 @@ Item {
                         browse.openDetails(browse.currentUid())
                 }
                 delegate: Item {
+                    id: browseRow
+                    objectName: "addonRow"
                     required property var modelData
                     required property int index
+                    property bool hovered: browseRowHover.hovered
                     width: ListView.view.width
                     height: 76
+
+                    HoverHandler {
+                        id: browseRowHover
+                    }
 
                     MouseArea {
                         objectName: "addonRowArea"
@@ -302,7 +309,6 @@ Item {
                         height: 1
                         color: theme.colors.selection || theme.background
                         opacity: 0.7
-                        visible: index < browse.results.length - 1
                     }
 
                     Rectangle {
@@ -335,9 +341,10 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 2
                         Label {
+                            objectName: "addonTitle"
                             Layout.fillWidth: true
                             text: modelData.name
-                            color: theme.foreground
+                            color: browseRow.hovered ? theme.accent : theme.foreground
                             elide: Text.ElideRight
                             font.bold: true
                         }

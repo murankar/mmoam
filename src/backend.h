@@ -1,8 +1,10 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 #include <QVariantList>
+#include <QVariantMap>
 
 class FilePicker;
 
@@ -20,6 +22,12 @@ class Backend : public QObject {
     Q_PROPERTY(bool ptsEnabled READ ptsEnabled WRITE setPtsEnabled NOTIFY ptsEnabledChanged)
     Q_PROPERTY(QString ptsCopyDefault READ ptsCopyDefault NOTIFY ptsDefaultsChanged)
     Q_PROPERTY(QString ptsSwitchDefault READ ptsSwitchDefault NOTIFY ptsDefaultsChanged)
+    Q_PROPERTY(bool customThemeEnabled READ customThemeEnabled WRITE setCustomThemeEnabled NOTIFY customThemeEnabledChanged)
+    Q_PROPERTY(QVariantMap customTheme READ customTheme NOTIFY customThemeChanged)
+    Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY fontFamilyChanged)
+    Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY fontSizeChanged)
+    Q_PROPERTY(QString fontUnit READ fontUnit WRITE setFontUnit NOTIFY fontUnitChanged)
+    Q_PROPERTY(QVariantMap collapsedSections READ collapsedSections NOTIFY collapsedSectionsChanged)
 
 public:
     // Tests pass a temp config dir and a temp home, never the user's own.
@@ -35,6 +43,12 @@ public:
     bool ptsEnabled() const { return m_ptsEnabled; }
     QString ptsCopyDefault() const { return m_ptsCopyDefault; }
     QString ptsSwitchDefault() const { return m_ptsSwitchDefault; }
+    bool customThemeEnabled() const { return m_customThemeEnabled; }
+    QVariantMap customTheme() const { return m_customTheme.toVariantMap(); }
+    QString fontFamily() const { return m_fontFamily; }
+    int fontSize() const { return m_fontSize; }
+    QString fontUnit() const { return m_fontUnit; }
+    QVariantMap collapsedSections() const { return m_collapsedSections.toVariantMap(); }
 
     void setAddonDir(const QString &dir);
     void setBackupDir(const QString &dir);
@@ -42,6 +56,12 @@ public:
     // Turning PTS on offers the one-time copy; turning it off falls back to
     // live so the app never keeps managing a folder the user hid.
     void setPtsEnabled(bool enabled);
+    // Persist immediately so the toggle and palette survive without pressing Save.
+    void setCustomThemeEnabled(bool enabled);
+    // Font choices also persist immediately; 0 and "" mean the app default.
+    void setFontFamily(const QString &family);
+    void setFontSize(int size);
+    void setFontUnit(const QString &unit);
 
     // The real portal picker in the app, a fake one in the tests.
     void setFilePicker(FilePicker *picker);
@@ -64,6 +84,11 @@ public:
     Q_INVOKABLE void answerPtsCopy(bool copy, bool permanent);
     Q_INVOKABLE void answerPtsSwitch(bool switchToPts, bool permanent);
     Q_INVOKABLE void resetPtsChoice();
+    Q_INVOKABLE void setCustomThemeColor(const QString &key, const QString &value);
+    Q_INVOKABLE void resetCustomTheme();
+    Q_INVOKABLE void resetFont();
+    Q_INVOKABLE bool sectionCollapsed(const QString &id) const;
+    Q_INVOKABLE void toggleSection(const QString &id);
 
 signals:
     void addonDirChanged();
@@ -76,6 +101,12 @@ signals:
     void ptsDefaultsChanged();
     void ptsCopyRequested();
     void ptsSwitchRequested();
+    void customThemeEnabledChanged();
+    void customThemeChanged();
+    void fontFamilyChanged();
+    void fontSizeChanged();
+    void fontUnitChanged();
+    void collapsedSectionsChanged();
 
 private:
     QString settingsPath() const;
@@ -84,6 +115,9 @@ private:
     // Writes the PTS defaults on their own so a dialog answer survives even
     // when the user never presses Save.
     void persistPtsDefaults();
+    void persistCustomTheme();
+    void persistFont();
+    void persistCollapsedSections();
     bool switchToPtsFolder(bool quiet);
     void applyPtsSwitchRule();
 
@@ -98,6 +132,12 @@ private:
     bool m_ptsEnabled = false;
     QString m_ptsCopyDefault;
     QString m_ptsSwitchDefault;
+    bool m_customThemeEnabled = false;
+    QJsonObject m_customTheme;
+    QString m_fontFamily;
+    int m_fontSize = 0;
+    QString m_fontUnit = QStringLiteral("pt");
+    QJsonObject m_collapsedSections;
     QVariantList m_candidates;
     QString m_statusMessage;
     FilePicker *m_filePicker = nullptr;

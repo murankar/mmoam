@@ -205,9 +205,41 @@ void Theme::reload() {
             m_watcher.addPath(path);
 
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
-    const bool light = palette.colors.isEmpty() ? false : palette.light;
-    if (palette.colors != m_colors || light != m_light) {
-        m_colors = palette.colors;
+    m_baseColors = palette.colors;
+    m_baseLight = palette.colors.isEmpty() ? false : palette.light;
+    recompute();
+}
+
+void Theme::setCustomTheme(bool enabled, const QVariantMap &overrides) {
+    QHash<QString, QColor> custom;
+    for (auto it = overrides.begin(); it != overrides.end(); ++it) {
+        const QString value = it.value().toString().trimmed();
+        if (value.isEmpty())
+            continue;
+        const QColor color(value);
+        if (color.isValid())
+            custom.insert(it.key(), color);
+    }
+    if (m_customEnabled == enabled && m_customColors == custom)
+        return;
+    m_customEnabled = enabled;
+    m_customColors = custom;
+    recompute();
+}
+
+void Theme::recompute() {
+    QHash<QString, QColor> colors = m_baseColors;
+    bool light = m_baseLight;
+    if (m_customEnabled) {
+        for (auto it = m_customColors.begin(); it != m_customColors.end(); ++it)
+            colors.insert(it.key(), it.value());
+        const QColor background = colors.contains("background")
+                                      ? colors.value("background")
+                                      : fallbackColors().value("background", QColor("#0e0e10"));
+        light = luminance(background) > 0.5;
+    }
+    if (colors != m_colors || light != m_light) {
+        m_colors = colors;
         m_light = light;
         emit changed();
     }

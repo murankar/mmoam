@@ -18,8 +18,10 @@
 
 #include "addondetails.h"
 #include "addonindex.h"
+#include "appfont.h"
 #include "backupmanager.h"
 #include "backend.h"
+#include "datascript.h"
 #include "installer.h"
 #include "installedmodel.h"
 #include "keybindings.h"
@@ -92,12 +94,24 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend;
+    theme.setCustomTheme(backend.customThemeEnabled(), backend.customTheme());
+    const auto applyCustomTheme = [&] { theme.setCustomTheme(backend.customThemeEnabled(), backend.customTheme()); };
+    QObject::connect(&backend, &Backend::customThemeEnabledChanged, &theme, applyCustomTheme);
+    QObject::connect(&backend, &Backend::customThemeChanged, &theme, applyCustomTheme);
+    const auto applyFont = [&backend] {
+        appfont::apply(backend.fontFamily(), backend.fontSize(), backend.fontUnit());
+    };
+    applyFont();
+    QObject::connect(&backend, &Backend::fontFamilyChanged, &backend, applyFont);
+    QObject::connect(&backend, &Backend::fontSizeChanged, &backend, applyFont);
+    QObject::connect(&backend, &Backend::fontUnitChanged, &backend, applyFont);
     KeyBindings keyBindings;
     AddonIndex addonIndex;
     AddonDetails addonDetails(&addonIndex, &translator);
     Installer installer(&addonIndex);
     InstalledModel installed(&addonIndex, &installer);
     BackupManager backups(&addonIndex);
+    DataScriptRunner dataScriptRunner;
     TtcManager ttc;
     PriceSearch priceSearch;
     TraderSearch traderSearch;
@@ -154,6 +168,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("installer", &installer);
     engine.rootContext()->setContextProperty("installedModel", &installed);
     engine.rootContext()->setContextProperty("backupManager", &backups);
+    engine.rootContext()->setContextProperty("dataScriptRunner", &dataScriptRunner);
     engine.rootContext()->setContextProperty("ttcManager", &ttc);
     engine.rootContext()->setContextProperty("priceSearch", &priceSearch);
     engine.rootContext()->setContextProperty("traderSearch", &traderSearch);

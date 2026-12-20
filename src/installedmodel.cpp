@@ -108,6 +108,45 @@ bool dependsOn(const QVariantMap &dependent, const QVariantMap &target) {
     return false;
 }
 
+struct DataScriptInfo {
+    QString path;
+    bool runnable = false;
+};
+
+// Some add-ons (HarvestMapData and friends) ship DownloadNewData scripts in
+// their root. Prefer .sh on Linux, otherwise .ps1 then .bat; only a Linux .sh
+// can be run by this app.
+DataScriptInfo findDataScript(const QString &addonDir, const QStringList &folders) {
+    DataScriptInfo result;
+    if (addonDir.isEmpty())
+        return result;
+#ifdef Q_OS_LINUX
+    const QStringList names{QStringLiteral("DownloadNewData.sh"), QStringLiteral("DownloadNewData.ps1"),
+                            QStringLiteral("DownloadNewData.bat")};
+#else
+    const QStringList names{QStringLiteral("DownloadNewData.ps1"), QStringLiteral("DownloadNewData.bat"),
+                            QStringLiteral("DownloadNewData.sh")};
+#endif
+    for (const QString &wanted : names) {
+        for (const QString &folder : folders) {
+            const QString dirPath = addonDir + QLatin1Char('/') + folder;
+            const QStringList entries = QDir(dirPath).entryList(QDir::Files);
+            for (const QString &entry : entries) {
+                if (entry.compare(wanted, Qt::CaseInsensitive) != 0)
+                    continue;
+                result.path = QFileInfo(dirPath + QLatin1Char('/') + entry).absoluteFilePath();
+#ifdef Q_OS_LINUX
+                result.runnable = wanted.endsWith(QStringLiteral(".sh"), Qt::CaseInsensitive);
+#else
+                result.runnable = false;
+#endif
+                return result;
+            }
+        }
+    }
+    return result;
+}
+
 QVariantMap rowForIdentity(const QVariantList &rows, const QString &name, const QString &exceptKey) {
     const QString wanted = manifest::dependencyName(name).toCaseFolded();
     for (const QVariant &entry : rows) {
@@ -210,6 +249,17 @@ void InstalledModel::setStatusMessage(const QString &message) {
         m_statusMessage = message;
         emit statusMessageChanged();
     }
+}
+
+void InstalledModel::setDependencyNotice(const QString &notice) {
+    if (m_dependencyNotice != notice) {
+        m_dependencyNotice = notice;
+        emit dependencyNoticeChanged();
+    }
+}
+
+void InstalledModel::clearDependencyNotice() {
+    setDependencyNotice(QString());
 }
 
 void InstalledModel::refresh() {
@@ -360,6 +410,9 @@ void InstalledModel::refresh() {
         row.insert(QStringLiteral("unknown"), group.uid.isEmpty());
         row.insert(QStringLiteral("invalid"), !group.anyValid);
         row.insert(QStringLiteral("hasManifest"), group.hasManifest);
+        const DataScriptInfo dataScript = findDataScript(m_addonDir, group.folders);
+        row.insert(QStringLiteral("dataScript"), dataScript.path);
+        row.insert(QStringLiteral("dataScriptRunnable"), dataScript.runnable);
 
         const QVariantMap catalog = m_index ? m_index->addonFor(group.uid) : QVariantMap();
         const QString available = group.uid.isEmpty() ? QString() : catalog.value("version").toString();
@@ -631,11 +684,15 @@ void InstalledModel::installDependencies(const QString &key) {
             setStatusMessage(tr("All dependencies are already installed."));
         else if (!m_index || m_index->addons().isEmpty())
             setStatusMessage(tr("The add-on catalog is still loading. Try again in a moment."));
-        else
-            setStatusMessage(tr("No catalog entry is available for: %1.").arg(unknown.join(QStringLiteral(", "))));
+        else {
+            setStatusMessage(QString());
+            setDependencyNotice(tr("%1 is not in the catalog; skipped. The add-on stays installed.")
+                                    .arg(unknown.join(QStringLiteral(", "))));
+        }
         return;
     }
     setStatusMessage(QString());
+    setDependencyNotice(QString());
     QVariantList values;
     for (const QString &uid : uids)
         values << uid;

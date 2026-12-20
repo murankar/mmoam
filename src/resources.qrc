@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="CollapsibleSection.qml">CollapsibleSection.qml</file>
         <file alias="BrowseView.qml">BrowseView.qml</file>
         <file alias="AddonDetailsPane.qml">AddonDetailsPane.qml</file>
         <file alias="InstalledView.qml">InstalledView.qml</file>

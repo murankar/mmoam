@@ -20,6 +20,12 @@ QString stampDir(const QString &backupDir, qint64 nowMs = -1);
 bool writeManifest(const QString &stampDir, const QString &uid, const QStringList &folders,
                    const QString &kind, QString *error);
 
+// Copies whole folders out of addonDir into a new dated backup and records
+// them (used before running an add-on's own data script, which may replace
+// files in place). On failure the partial backup is removed.
+bool snapshotFolders(const QString &backupDir, const QString &addonDir, const QStringList &folders,
+                     const QString &uid, const QString &kind, QString *error);
+
 // Moves whole folders out of addonDir into a new dated backup and records
 // them. On any failure every folder moved so far is restored and no backup is
 // left behind, so the caller can safely abort.

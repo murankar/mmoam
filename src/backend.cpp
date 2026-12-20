@@ -4,6 +4,7 @@
 #include "filepicker.h"
 
 #include <QClipboard>
+#include <QColor>
 #include <QDesktopServices>
 #include <QDir>
 #include <QEventLoopLocker>
@@ -45,6 +46,35 @@ QByteArray contentOf(const QString &path) {
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
+// Custom palette values are stored as #rrggbb, matching colors.toml.
+QString normalizedColor(const QString &value) {
+    static const QRegularExpression hex("^#[0-9a-fA-F]{6}$");
+    const QString trimmed = value.trimmed();
+    if (!hex.match(trimmed).hasMatch())
+        return QString();
+    const QColor color(trimmed);
+    return color.isValid() ? color.name() : QString();
+}
+
+// Font size 0 means the app default; positive sizes stay within 6..72.
+int normalizedFontSize(int size) {
+    return size > 0 ? qBound(6, size, 72) : 0;
+}
+
+QString normalizedFontUnit(const QString &unit) {
+    return unit == QLatin1String("px") ? QStringLiteral("px") : QStringLiteral("pt");
+}
+
+QJsonObject sanitizedCustomTheme(const QJsonObject &raw) {
+    QJsonObject clean;
+    for (auto it = raw.begin(); it != raw.end(); ++it) {
+        const QString color = normalizedColor(it.value().toString());
+        if (!it.key().isEmpty() && !color.isEmpty())
+            clean.insert(it.key(), color);
+    }
+    return clean;
+}
+
 // An explicit config dir lets the look harness show a configured window
 // without touching the user's settings.
 QString defaultConfigDir() {
@@ -75,6 +105,12 @@ void Backend::loadSettings() {
     m_addonDir = settings.value("addonDir").toString();
     m_backupDir = settings.value("backupDir").toString();
     m_ptsEnabled = settings.value("ptsEnabled").toBool();
+    m_customThemeEnabled = settings.value("customThemeEnabled").toBool();
+    m_customTheme = sanitizedCustomTheme(settings.value("customTheme").toObject());
+    m_fontFamily = settings.value("fontFamily").toString();
+    m_fontSize = normalizedFontSize(settings.value("fontSize").toInt());
+    m_fontUnit = normalizedFontUnit(settings.value("fontUnit").toString());
+    m_collapsedSections = settings.value("collapsedSections").toObject();
     const QString copyDefault = settings.value("ptsCopyDefault").toString();
     m_ptsCopyDefault = (copyDefault == "copy" || copyDefault == "skip") ? copyDefault : QString();
     const QString switchDefault = settings.value("ptsSwitchDefault").toString();
@@ -141,12 +177,158 @@ void Backend::setPtsEnabled(bool enabled) {
     detectEsoDirs();
 }
 
+void Backend::setCustomThemeEnabled(bool enabled) {
+    if (m_customThemeEnabled == enabled)
+        return;
+    m_customThemeEnabled = enabled;
+    persistCustomTheme();
+    emit customThemeEnabledChanged();
+}
+
+void Backend::setCustomThemeColor(const QString &key, const QString &value) {
+    const QString color = normalizedColor(value);
+    QJsonObject updated = m_customTheme;
+    if (color.isEmpty()) {
+        if (!updated.contains(key))
+            return;
+        updated.remove(key);
+    } else {
+        if (updated.value(key).toString() == color)
+            return;
+        updated.insert(key, color);
+    }
+    m_customTheme = updated;
+    persistCustomTheme();
+    emit customThemeChanged();
+}
+
+void Backend::resetCustomTheme() {
+    if (m_customTheme.isEmpty())
+        return;
+    m_customTheme = QJsonObject();
+    persistCustomTheme();
+    emit customThemeChanged();
+}
+
+void Backend::persistCustomTheme() {
+    QDir().mkpath(m_configDir);
+    // Merge, exactly like saveSettings: the other keys must survive.
+    QJsonObject settings = QJsonDocument::fromJson(contentOf(settingsPath())).object();
+    settings.insert("customThemeEnabled", m_customThemeEnabled);
+    settings.insert("customTheme", m_customTheme);
+
+    QSaveFile file(settingsPath());
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return;
+    if (file.write(QJsonDocument(settings).toJson(QJsonDocument::Indented)) < 0) {
+        file.cancelWriting();
+        return;
+    }
+    file.commit();
+}
+
+void Backend::setFontFamily(const QString &family) {
+    if (m_fontFamily == family)
+        return;
+    m_fontFamily = family;
+    persistFont();
+    emit fontFamilyChanged();
+}
+
+void Backend::setFontSize(int size) {
+    const int clamped = normalizedFontSize(size);
+    if (m_fontSize == clamped)
+        return;
+    m_fontSize = clamped;
+    persistFont();
+    emit fontSizeChanged();
+}
+
+void Backend::setFontUnit(const QString &unit) {
+    const QString normalized = normalizedFontUnit(unit);
+    if (m_fontUnit == normalized)
+        return;
+    m_fontUnit = normalized;
+    persistFont();
+    emit fontUnitChanged();
+}
+
+void Backend::resetFont() {
+    const bool familyChanged = !m_fontFamily.isEmpty();
+    const bool sizeChanged = m_fontSize != 0;
+    const bool unitChanged = m_fontUnit != QLatin1String("pt");
+    if (!familyChanged && !sizeChanged && !unitChanged)
+        return;
+    m_fontFamily.clear();
+    m_fontSize = 0;
+    m_fontUnit = QStringLiteral("pt");
+    persistFont();
+    if (familyChanged)
+        emit fontFamilyChanged();
+    if (sizeChanged)
+        emit fontSizeChanged();
+    if (unitChanged)
+        emit fontUnitChanged();
+}
+
+void Backend::persistFont() {
+    QDir().mkpath(m_configDir);
+    // Merge, exactly like saveSettings: the other keys must survive.
+    QJsonObject settings = QJsonDocument::fromJson(contentOf(settingsPath())).object();
+    settings.insert("fontFamily", m_fontFamily);
+    settings.insert("fontSize", m_fontSize);
+    settings.insert("fontUnit", m_fontUnit);
+
+    QSaveFile file(settingsPath());
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return;
+    if (file.write(QJsonDocument(settings).toJson(QJsonDocument::Indented)) < 0) {
+        file.cancelWriting();
+        return;
+    }
+    file.commit();
+}
+
 void Backend::persistPtsDefaults() {
     QDir().mkpath(m_configDir);
     // Merge, exactly like saveSettings: the other keys must survive.
     QJsonObject settings = QJsonDocument::fromJson(contentOf(settingsPath())).object();
     settings.insert("ptsCopyDefault", m_ptsCopyDefault);
     settings.insert("ptsSwitchDefault", m_ptsSwitchDefault);
+
+    QSaveFile file(settingsPath());
+    file.setDirectWriteFallback(false);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return;
+    if (file.write(QJsonDocument(settings).toJson(QJsonDocument::Indented)) < 0) {
+        file.cancelWriting();
+        return;
+    }
+    file.commit();
+}
+
+bool Backend::sectionCollapsed(const QString &id) const {
+    return m_collapsedSections.value(id).toBool(false);
+}
+
+void Backend::toggleSection(const QString &id) {
+    if (id.isEmpty())
+        return;
+    if (sectionCollapsed(id))
+        m_collapsedSections.remove(id);
+    else
+        m_collapsedSections.insert(id, true);
+    persistCollapsedSections();
+    emit collapsedSectionsChanged();
+}
+
+void Backend::persistCollapsedSections() {
+    QDir().mkpath(m_configDir);
+    // Merge, exactly like saveSettings: the other keys must survive.
+    QJsonObject settings = QJsonDocument::fromJson(contentOf(settingsPath())).object();
+    settings.insert("collapsedSections", m_collapsedSections);
 
     QSaveFile file(settingsPath());
     file.setDirectWriteFallback(false);
@@ -357,6 +539,12 @@ bool Backend::saveSettings(const QString &addonDir, const QString &backupDir, co
     settings.insert("serverDir", serverDirLabel);
     settings.insert("setupComplete", true);
     settings.insert("ptsEnabled", m_ptsEnabled);
+    settings.insert("customThemeEnabled", m_customThemeEnabled);
+    settings.insert("customTheme", m_customTheme);
+    settings.insert("fontFamily", m_fontFamily);
+    settings.insert("fontSize", m_fontSize);
+    settings.insert("fontUnit", m_fontUnit);
+    settings.insert("collapsedSections", m_collapsedSections);
 
     QSaveFile file(settingsPath());
     file.setDirectWriteFallback(false);

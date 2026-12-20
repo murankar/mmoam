@@ -246,6 +246,15 @@ Item {
                     color: ListView.isCurrentItem ? theme.colors.selection || theme.background : "transparent"
                     radius: Math.min(4, theme.radius)
                 }
+                Rectangle {
+                    objectName: "rowDivider"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    height: 1
+                    color: theme.colors.selection || theme.background
+                    opacity: 0.7
+                }
 
                 ColumnLayout {
                     anchors.left: parent.left
@@ -354,7 +363,7 @@ Item {
         title: qsTr("Restore backup?")
         Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
         Material.roundedScale: theme.radius
-        implicitWidth: 580
+        implicitWidth: 600
         background: Rectangle {
             color: theme.background
             border.color: theme.colors.selection
@@ -471,37 +480,43 @@ Item {
             }
         }
 
-        footer: RowLayout {
-            spacing: 8
-            LayoutMirroring.enabled: backups.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            Button {
-                objectName: "restoreCancelButton"
-                text: qsTr("Cancel")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: backupManager.cancelRestore()
-            }
-            Item { Layout.fillWidth: true }
-            Button {
-                id: restorePrimary
-                objectName: "restoreConfirmButton"
-                text: restoreConfirm.reinstall ? qsTr("Reinstall add-ons and restore") : qsTr("Restore")
-                enabled: restoreConfirm.plan.esoRunning !== true
-                highlighted: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: backupManager.confirmRestore()
-                background: Rectangle {
-                    color: theme.accent
-                    radius: Math.min(4, theme.radius)
+        footer: Item {
+            implicitHeight: restoreConfirmFooter.implicitHeight + 20
+            RowLayout {
+                id: restoreConfirmFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                LayoutMirroring.enabled: backups.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Button {
+                    objectName: "restoreCancelButton"
+                    text: qsTr("Cancel")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: backupManager.cancelRestore()
                 }
-                contentItem: Label {
-                    text: restorePrimary.text
-                    font: restorePrimary.font
-                    color: theme.accentForeground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                Item { Layout.fillWidth: true }
+                Button {
+                    id: restorePrimary
+                    objectName: "restoreConfirmButton"
+                    text: restoreConfirm.reinstall ? qsTr("Reinstall add-ons and restore") : qsTr("Restore")
+                    enabled: restoreConfirm.plan.esoRunning !== true
+                    highlighted: true
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: backupManager.confirmRestore()
+                    background: Rectangle {
+                        color: theme.accent
+                        radius: Math.min(4, theme.radius)
+                    }
+                    contentItem: Label {
+                        text: restorePrimary.text
+                        font: restorePrimary.font
+                        color: theme.accentForeground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
         }
@@ -533,38 +548,44 @@ Item {
             LayoutMirroring.enabled: backups.rightToLeft
             text: qsTr("Delete the backup from %1? Only this backup folder is removed.").arg(deleteConfirm.deleteLabel)
         }
-        footer: RowLayout {
-            spacing: 8
-            LayoutMirroring.enabled: backups.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            Item { Layout.fillWidth: true }
-            Button {
-                text: qsTr("Cancel")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: deleteConfirm.close()
-            }
-            Button {
-                id: deletePrimary
-                objectName: "deleteConfirmButton"
-                text: qsTr("Delete")
-                highlighted: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: {
-                    backupManager.deleteBackup(deleteConfirm.deletePath)
-                    deleteConfirm.close()
+        footer: Item {
+            implicitHeight: deleteConfirmFooter.implicitHeight + 20
+            RowLayout {
+                id: deleteConfirmFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                LayoutMirroring.enabled: backups.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Cancel")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: deleteConfirm.close()
                 }
-                background: Rectangle {
-                    color: theme.accent
-                    radius: Math.min(4, theme.radius)
-                }
-                contentItem: Label {
-                    text: deletePrimary.text
-                    font: deletePrimary.font
-                    color: theme.accentForeground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                Button {
+                    id: deletePrimary
+                    objectName: "deleteConfirmButton"
+                    text: qsTr("Delete")
+                    highlighted: true
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        backupManager.deleteBackup(deleteConfirm.deletePath)
+                        deleteConfirm.close()
+                    }
+                    background: Rectangle {
+                        color: theme.accent
+                        radius: Math.min(4, theme.radius)
+                    }
+                    contentItem: Label {
+                        text: deletePrimary.text
+                        font: deletePrimary.font
+                        color: theme.accentForeground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
         }

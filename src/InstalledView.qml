@@ -14,6 +14,10 @@ Item {
     property bool updatesOnly: false
     property bool lastRunExpanded: true
     readonly property bool dialogOpen: confirmRemove.opened || blockRemove.opened || orphanCleanup.opened
+                                       || updateDataConfirm.opened || updateDataConsole.opened
+    // Context property in the app; tests may inject a fake or omit it.
+    readonly property var dataRunner: (typeof dataScriptRunner !== "undefined" && dataScriptRunner !== null)
+                                      ? dataScriptRunner : null
     // Reading addons makes the binding follow the model's change signal.
     readonly property var rows: {
         const snapshot = installedModel.addons
@@ -102,6 +106,19 @@ Item {
         }
     }
 
+    Connections {
+        target: installedModel
+        function onDependencyNoticeChanged() {
+            if (installedModel.dependencyNotice !== "") {
+                dependencyNoticeToast.open()
+                dependencyNoticeTimer.restart()
+            } else {
+                dependencyNoticeToast.close()
+                dependencyNoticeTimer.stop()
+            }
+        }
+    }
+
     function confirmRemoval(key) {
         if (key === undefined)
             key = currentKey()
@@ -124,6 +141,24 @@ Item {
         confirmRemove.removeKey = key
         confirmRemove.removeTitle = installed.titleFor(key)
         confirmRemove.open()
+    }
+
+    function confirmUpdateData(row) {
+        if (!row || !row.dataScript || row.dataScript === "")
+            return
+        updateDataConfirm.scriptPath = row.dataScript
+        updateDataConfirm.addonTitle = row.title
+        updateDataConfirm.folders = row.folders || [row.folder]
+        updateDataConfirm.open()
+    }
+
+    function runUpdateData() {
+        updateDataConfirm.close()
+        if (!installed.dataRunner)
+            return
+        installed.dataRunner.run(updateDataConfirm.scriptPath, backend.addonDir, backend.backupDir,
+                                 updateDataConfirm.folders)
+        updateDataConsole.open()
     }
 
     function finishRemoval() {
@@ -420,10 +455,16 @@ Item {
                 }
                 delegate: Item {
                     id: row
+                    objectName: "installedRow"
                     required property var modelData
                     required property int index
+                    property bool hovered: installedRowHover.hovered
                     width: ListView.view.width
                     height: 112
+
+                    HoverHandler {
+                        id: installedRowHover
+                    }
 
                     MouseArea {
                         objectName: "installedRowArea"
@@ -443,7 +484,6 @@ Item {
                         height: 1
                         color: theme.colors.selection || theme.background
                         opacity: 0.7
-                        visible: row.index < installed.rows.length - 1
                     }
                     Rectangle {
                         anchors.fill: parent
@@ -459,11 +499,12 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         spacing: 3
                         Label {
+                            objectName: "installedRowTitle"
                             Layout.fillWidth: true
                             text: row.modelData.title
                             font.bold: true
                             elide: Text.ElideRight
-                            color: theme.foreground
+                            color: row.hovered ? theme.accent : theme.foreground
                         }
                         Label {
                             Layout.fillWidth: true
@@ -506,9 +547,13 @@ Item {
                                 objectName: "missingDependencyBadge"
                                 Layout.fillWidth: true
                                 visible: row.modelData.missingDependencies.length > 0
-                                text: qsTr("Missing dependency: %1").arg(row.modelData.missingDependencies[0])
+                                text: row.modelData.missingDependencyUids.length > 0
+                                      ? qsTr("Missing dependency: %1").arg(row.modelData.missingDependencies[0])
+                                      : qsTr("Not in catalog: %1").arg(row.modelData.missingDependencies[0])
                                 elide: Text.ElideRight
-                                color: theme.colors.red || theme.foreground
+                                color: row.modelData.missingDependencyUids.length > 0
+                                       ? (theme.colors.red || theme.foreground)
+                                       : (theme.colors.yellow || theme.colors.orange || theme.foreground)
                                 font.pixelSize: 12
                                 font.bold: true
                             }
@@ -548,9 +593,35 @@ Item {
                         elide: Text.ElideRight
                     }
                     Button {
+                        id: updateDataButton
+                        objectName: "updateDataButton"
+                        anchors.right: removeButton.left
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: (row.modelData.dataScript || "") !== ""
+                        enabled: !installer.running
+                                 && row.modelData.dataScriptRunnable
+                                 && !(installed.dataRunner && installed.dataRunner.running)
+                        width: Math.min(implicitWidth, 120)
+                        text: qsTr("Update Data")
+                        focusPolicy: Qt.NoFocus
+                        Material.roundedScale: theme.radius
+                        ToolTip.visible: hovered && !row.modelData.dataScriptRunnable
+                        ToolTip.text: qsTr("This add-on only ships a Windows script.")
+                        onClicked: installed.confirmUpdateData(row.modelData)
+                        contentItem: Label {
+                            text: updateDataButton.text
+                            font: updateDataButton.font
+                            color: updateDataButton.enabled ? theme.accent : theme.colors.muted || theme.foreground
+                            elide: Text.ElideRight
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                    Button {
                         id: updateButton
                         objectName: "updateButton"
-                        anchors.right: removeButton.left
+                        anchors.right: updateDataButton.visible ? updateDataButton.left : removeButton.left
                         anchors.rightMargin: 6
                         anchors.verticalCenter: parent.verticalCenter
                         visible: row.modelData.updateAvailable
@@ -637,37 +708,43 @@ Item {
             LayoutMirroring.enabled: installed.rightToLeft
             text: qsTr("Back up and remove %1? The add-on folders are copied into the backup folder first, then removed from AddOns. SavedVariables are left untouched.").arg(confirmRemove.removeTitle)
         }
-        footer: RowLayout {
-            spacing: 8
-            LayoutMirroring.enabled: installed.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            Item { Layout.fillWidth: true }
-            Button {
-                text: qsTr("Cancel")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: confirmRemove.close()
-            }
-            Button {
-                id: confirmButton
-                objectName: "confirmRemoveButton"
-                text: qsTr("Remove")
-                highlighted: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: confirmRemove.accept()
-                // A popup does not inherit the window's Material accent, so
-                // paint the emphasized action with the theme explicitly.
-                background: Rectangle {
-                    color: theme.accent
-                    radius: Math.min(4, theme.radius)
+        footer: Item {
+            implicitHeight: confirmRemoveFooter.implicitHeight + 20
+            RowLayout {
+                id: confirmRemoveFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                LayoutMirroring.enabled: installed.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Cancel")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: confirmRemove.close()
                 }
-                contentItem: Label {
-                    text: confirmButton.text
-                    font: confirmButton.font
-                    color: theme.accentForeground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                Button {
+                    id: confirmButton
+                    objectName: "confirmRemoveButton"
+                    text: qsTr("Remove")
+                    highlighted: true
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: confirmRemove.accept()
+                    // A popup does not inherit the window's Material accent, so
+                    // paint the emphasized action with the theme explicitly.
+                    background: Rectangle {
+                        color: theme.accent
+                        radius: Math.min(4, theme.radius)
+                    }
+                    contentItem: Label {
+                        text: confirmButton.text
+                        font: confirmButton.font
+                        color: theme.accentForeground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
         }
@@ -701,16 +778,22 @@ Item {
             LayoutMirroring.enabled: installed.rightToLeft
             text: qsTr("%1 is required by %2. Remove the dependent add-ons first; nothing was changed.").arg(blockRemove.removeTitle).arg(blockRemove.dependents)
         }
-        footer: RowLayout {
-            spacing: 8
-            LayoutMirroring.enabled: installed.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            Item { Layout.fillWidth: true }
-            Button {
-                text: qsTr("Close")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: blockRemove.close()
+        footer: Item {
+            implicitHeight: blockRemoveFooter.implicitHeight + 20
+            RowLayout {
+                id: blockRemoveFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                LayoutMirroring.enabled: installed.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Close")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: blockRemove.close()
+                }
             }
         }
     }
@@ -742,41 +825,232 @@ Item {
             LayoutMirroring.enabled: installed.rightToLeft
             text: qsTr("These libraries are no longer needed: %1.").arg(installed.orphanTitles().join(", "))
         }
-        footer: RowLayout {
-            spacing: 8
+        footer: Item {
+            implicitHeight: orphanCleanupFooter.implicitHeight + 20
+            RowLayout {
+                id: orphanCleanupFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                LayoutMirroring.enabled: installed.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Keep them")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        installedModel.keepLibraries(installed.orphanTitles())
+                        orphanCleanup.close()
+                    }
+                }
+                Button {
+                    id: removeOrphansButton
+                    objectName: "removeOrphansButton"
+                    text: qsTr("Remove them too")
+                    highlighted: true
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        const keys = (orphanCleanup.orphans || []).map(function (row) { return row.key })
+                        installedModel.removeMany(keys)
+                        orphanCleanup.close()
+                    }
+                    background: Rectangle { color: theme.accent; radius: Math.min(4, theme.radius) }
+                    contentItem: Label {
+                        text: removeOrphansButton.text
+                        font: removeOrphansButton.font
+                        color: theme.accentForeground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
+        }
+    }
+
+    // Running an add-on's own data-update script is explicit: the user sees
+    // which script will run and that its data may be replaced. The runner
+    // snapshots the folders first and refuses while ESO is open.
+    Dialog {
+        id: updateDataConfirm
+        objectName: "updateDataConfirmDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("Run script?")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
+        Material.roundedScale: theme.radius
+        implicitWidth: 460
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        property string scriptPath: ""
+        property string addonTitle: ""
+        property var folders: []
+
+        Label {
+            objectName: "updateDataConfirmMessage"
+            width: 400
+            wrapMode: Text.Wrap
             LayoutMirroring.enabled: installed.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            Item { Layout.fillWidth: true }
-            Button {
-                text: qsTr("Keep them")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: {
-                    installedModel.keepLibraries(installed.orphanTitles())
-                    orphanCleanup.close()
+            text: qsTr("Run %1? This runs the add-on's own script and may replace its data. A copy of the add-on folders is saved to the backup folder first.").arg(updateDataConfirm.scriptPath)
+        }
+        footer: Item {
+            implicitHeight: updateDataConfirmFooter.implicitHeight + 20
+            RowLayout {
+                id: updateDataConfirmFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                LayoutMirroring.enabled: installed.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Cancel")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: updateDataConfirm.close()
+                }
+                Button {
+                    id: updateDataRunButton
+                    objectName: "updateDataRunButton"
+                    text: qsTr("Run")
+                    highlighted: true
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: installed.runUpdateData()
+                    background: Rectangle { color: theme.accent; radius: Math.min(4, theme.radius) }
+                    contentItem: Label {
+                        text: updateDataRunButton.text
+                        font: updateDataRunButton.font
+                        color: theme.accentForeground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
-            Button {
-                id: removeOrphansButton
-                objectName: "removeOrphansButton"
-                text: qsTr("Remove them too")
-                highlighted: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: {
-                    const keys = (orphanCleanup.orphans || []).map(function (row) { return row.key })
-                    installedModel.removeMany(keys)
-                    orphanCleanup.close()
+        }
+    }
+
+    Dialog {
+        id: updateDataConsole
+        objectName: "updateDataConsoleDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        title: qsTr("Update Data")
+        Overlay.modal: Rectangle { color: theme.light ? "#66000000" : "#99000000" }
+        Material.roundedScale: theme.radius
+        implicitWidth: 620
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        readonly property bool scriptRunning: installed.dataRunner ? installed.dataRunner.running : false
+        readonly property string scriptError: installed.dataRunner ? installed.dataRunner.error : ""
+
+        ColumnLayout {
+            width: 560
+            spacing: 8
+            RowLayout {
+                visible: updateDataConsole.scriptRunning
+                spacing: 8
+                BusyIndicator {
+                    objectName: "updateDataBusy"
+                    running: updateDataConsole.scriptRunning
+                    Layout.preferredWidth: 26
+                    Layout.preferredHeight: 26
                 }
-                background: Rectangle { color: theme.accent; radius: Math.min(4, theme.radius) }
-                contentItem: Label {
-                    text: removeOrphansButton.text
-                    font: removeOrphansButton.font
-                    color: theme.accentForeground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                Label {
+                    objectName: "updateDataRunningLabel"
+                    text: qsTr("Running…")
+                    color: theme.colors.muted || theme.foreground
                 }
             }
+            Label {
+                objectName: "updateDataError"
+                Layout.fillWidth: true
+                visible: updateDataConsole.scriptError !== ""
+                text: updateDataConsole.scriptError
+                wrapMode: Text.Wrap
+                color: theme.colors.red || theme.foreground
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 280
+                clip: true
+                TextArea {
+                    objectName: "updateDataOutput"
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextArea.NoWrap
+                    font.family: "monospace"
+                    text: installed.dataRunner ? installed.dataRunner.output : ""
+                }
+            }
+        }
+        footer: Item {
+            implicitHeight: updateDataConsoleFooter.implicitHeight + 20
+            RowLayout {
+                id: updateDataConsoleFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                LayoutMirroring.enabled: installed.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    id: updateDataCancelButton
+                    objectName: "updateDataCancelButton"
+                    text: updateDataConsole.scriptRunning ? qsTr("Cancel") : qsTr("Close")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        if (updateDataConsole.scriptRunning) {
+                            if (installed.dataRunner)
+                                installed.dataRunner.cancel()
+                        } else {
+                            updateDataConsole.close()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // A small, non-modal notice: unknown catalog dependencies are skipped, not
+    // treated as an error. The timer hides it and clears the model's notice.
+    Popup {
+        id: dependencyNoticeToast
+        objectName: "dependencyNoticeToast"
+        anchors.centerIn: Overlay.overlay
+        modal: false
+        focus: false
+        closePolicy: Popup.NoAutoClose
+        padding: 16
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.yellow || theme.accent
+            radius: theme.radius
+        }
+        Label {
+            objectName: "dependencyNoticeText"
+            width: 360
+            text: installedModel.dependencyNotice
+            color: theme.colors.yellow || theme.foreground
+            wrapMode: Text.Wrap
+        }
+        Timer {
+            id: dependencyNoticeTimer
+            interval: 5000
+            repeat: false
+            onTriggered: installedModel.clearDependencyNotice()
         }
     }
 }

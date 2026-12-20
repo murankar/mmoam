@@ -4,6 +4,7 @@
 #include <QDir>
 #include <QHostAddress>
 #include <QFile>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -30,8 +31,10 @@
 #include "addondetails.h"
 #include "bbcode.h"
 #include "addonindex.h"
+#include "appfont.h"
 #include "backend.h"
 #include "backupmanager.h"
+#include "datascript.h"
 #include "dependencyresolver.h"
 #include "filepicker.h"
 #include "installer.h"
@@ -669,6 +672,51 @@ bool writeTraderFixture(const QString &addons, const QByteArray &savedVars,
 }
 
 } // namespace
+
+// Injected as the dataScriptRunner context property by the view test; records
+// the call instead of spawning a real script or touching backup folders.
+class FakeDataScriptRunner : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    Q_PROPERTY(QString output READ output NOTIFY outputChanged)
+    Q_PROPERTY(QString scriptName READ scriptName NOTIFY scriptNameChanged)
+    Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+
+public:
+    bool running() const { return m_running; }
+    QString output() const { return m_output; }
+    QString scriptName() const { return m_scriptName; }
+    QString error() const { return m_error; }
+
+    Q_INVOKABLE void run(const QString &scriptPath, const QString &addonDirectory,
+                         const QString &backupDirectory, const QStringList &folders) {
+        ++runCount;
+        lastScriptPath = scriptPath;
+        lastAddonDir = addonDirectory;
+        lastBackupDir = backupDirectory;
+        lastFolders = folders;
+    }
+    Q_INVOKABLE void cancel() { ++cancelCount; }
+
+    int runCount = 0;
+    int cancelCount = 0;
+    QString lastScriptPath;
+    QString lastAddonDir;
+    QString lastBackupDir;
+    QStringList lastFolders;
+
+signals:
+    void runningChanged();
+    void outputChanged();
+    void scriptNameChanged();
+    void errorChanged();
+
+private:
+    bool m_running = false;
+    QString m_output;
+    QString m_scriptName;
+    QString m_error;
+};
 
 class MMOAddonManagerTests : public QObject {
     Q_OBJECT
@@ -6580,14 +6628,21 @@ end
             QVERIFY2(button, qPrintable(name));
             QVERIFY2(button->isVisible(), qPrintable(name));
             const QPointF topLeft = button->mapToScene(QPointF(0, 0));
-            const QPointF bottomRight = button->mapToScene(QPointF(button->width(), 0));
+            const QPointF bottomRight = button->mapToScene(QPointF(button->width(), button->height()));
             QVERIFY2(bottomRight.x() <= window->width() + 1,
                      qPrintable(QString("%1 overflows the window: %2 > %3")
                                     .arg(name).arg(bottomRight.x()).arg(window->width())));
+            QVERIFY2(bottomRight.y() <= window->height() + 1,
+                     qPrintable(QString("%1 overflows the window: %2 > %3")
+                                    .arg(name).arg(bottomRight.y()).arg(window->height())));
             QVERIFY2(topLeft.x() >= panelTopLeft.x() - 1, qPrintable(name));
+            QVERIFY2(topLeft.y() >= panelTopLeft.y() - 1, qPrintable(name));
             QVERIFY2(bottomRight.x() <= panelBottomRight.x() + 1,
                      qPrintable(QString("%1 overflows the dialog: %2 > %3")
                                     .arg(name).arg(bottomRight.x()).arg(panelBottomRight.x())));
+            QVERIFY2(bottomRight.y() <= panelBottomRight.y() + 1,
+                     qPrintable(QString("%1 overflows the dialog: %2 > %3")
+                                    .arg(name).arg(bottomRight.y()).arg(panelBottomRight.y())));
         }
 
         auto *scrollBar = window->findChild<QQuickItem *>("dependencyScrollBar");
@@ -7378,6 +7433,1052 @@ end
         QVERIFY(!after.isEmpty());
         QVERIFY(after.value("missingDependencies").toStringList().isEmpty());
         QCOMPARE(installed.missingDependenciesCount(), 0);
+    }
+
+    void dependencyNoticeToastShowsAndAutoHides() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(addon));
+        writeIndexArray(cache, dependencyCatalog());
+        QVERIFY(writeAddonManifest(addon, "Consumer", "Consumer", "1.0",
+                                   "## DependsOn: NoSuchLib\n"));
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        installed.setAddonDir(addon);
+        installed.setBackupDir(backups);
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        auto *browse = item(window->contentItem(), "browseView");
+        QVERIFY(browse);
+        QVERIFY(QMetaObject::invokeMethod(browse, "releaseFocus"));
+        QTest::keyClick(window, '2');
+        QCOMPARE(window->property("section").toInt(), 1);
+
+        auto *action = item(window->contentItem(), "installDependenciesButton");
+        QVERIFY(action);
+        QVERIFY(action->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
+        const QString expected = QStringLiteral("NoSuchLib is not in the catalog; skipped. "
+                                                "The add-on stays installed.");
+        QCOMPARE(installed.dependencyNotice(), expected);
+        QVERIFY(installed.statusMessage().isEmpty());
+
+        auto *toast = window->findChild<QObject *>("dependencyNoticeToast");
+        QVERIFY(toast);
+        QTRY_VERIFY(toast->property("opened").toBool());
+        QVERIFY(!toast->property("modal").toBool());
+        auto *notice = window->findChild<QObject *>("dependencyNoticeText");
+        QVERIFY(notice);
+        QCOMPARE(notice->property("text").toString(), expected);
+
+        QTRY_VERIFY_WITH_TIMEOUT(!toast->property("opened").toBool(), 8000);
+        QVERIFY(installed.dependencyNotice().isEmpty());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void dependencyBadgeShowsMutedVariantForUnknownCatalogDeps() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(addon));
+        writeIndexArray(cache, dependencyCatalog());
+        QVERIFY(writeAddonManifest(addon, "KnownConsumer", "KnownConsumer", "1.0",
+                                   "## DependsOn: LibB\n"));
+        QVERIFY(writeAddonManifest(addon, "UnknownConsumer", "UnknownConsumer", "1.0",
+                                   "## DependsOn: NoSuchLib\n"));
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        installed.setAddonDir(addon);
+        installed.setBackupDir(backups);
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 1);
+
+        QQuickItem *knownBadge = nullptr;
+        QQuickItem *unknownBadge = nullptr;
+        auto findBadges = [&]() {
+            knownBadge = nullptr;
+            unknownBadge = nullptr;
+            QList<QQuickItem *> all;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *from) {
+                for (QQuickItem *child : from->childItems()) {
+                    all << child;
+                    walk(child);
+                }
+            };
+            walk(window->contentItem());
+            for (QQuickItem *entry : all) {
+                if (entry->objectName() != "missingDependencyBadge" || !entry->property("visible").toBool())
+                    continue;
+                const QString text = entry->property("text").toString();
+                if (text.contains(QStringLiteral("LibB")))
+                    knownBadge = entry;
+                if (text.contains(QStringLiteral("NoSuchLib")))
+                    unknownBadge = entry;
+            }
+            return knownBadge && unknownBadge;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(findBadges(), 3000);
+        QCOMPARE(knownBadge->property("text").toString(), QStringLiteral("Missing dependency: LibB"));
+        QCOMPARE(knownBadge->property("color").value<QColor>(),
+                 theme.colors().value("red").value<QColor>());
+        QCOMPARE(unknownBadge->property("text").toString(), QStringLiteral("Not in catalog: NoSuchLib"));
+        QCOMPARE(unknownBadge->property("color").value<QColor>(),
+                 theme.colors().value("yellow").value<QColor>());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void dialogFooterButtonsStayInsideDialogAndWindow() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(makeAddonDir(addon));
+        QVERIFY(writeAddonManifest(addon, "Consumer", "Consumer", "1.0"));
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        installed.setAddonDir(addon);
+        installed.setBackupDir(backups);
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        auto *restoreDialog = window->findChild<QObject *>("restoreConfirmDialog");
+        QVERIFY(restoreDialog);
+        QCOMPARE(restoreDialog->property("implicitWidth").toReal(), 600.0);
+        QVariantMap plan;
+        plan.insert("kind", "savedvars");
+        plan.insert("uids", QVariantList{});
+        plan.insert("addons", QVariantList{});
+        plan.insert("missingCount", 0);
+        plan.insert("cannotReinstallNames", QString());
+        plan.insert("addonNames", QString());
+        plan.insert("fileCount", 0);
+        plan.insert("byteCount", 0);
+        restoreDialog->setProperty("plan", plan);
+
+        auto checkFooter = [&](const QString &name) {
+            auto *dialog = window->findChild<QObject *>(name);
+            QVERIFY2(dialog, qPrintable(name));
+            if (!dialog->property("opened").toBool())
+                QVERIFY(QMetaObject::invokeMethod(dialog, "open"));
+            QTRY_VERIFY(dialog->property("opened").toBool());
+            auto *panel = qobject_cast<QQuickItem *>(dialog->property("background").value<QObject *>());
+            QVERIFY2(panel, qPrintable(name));
+            auto *footer = qobject_cast<QQuickItem *>(dialog->property("footer").value<QObject *>());
+            QVERIFY2(footer, qPrintable(name));
+            const QPointF panelTopLeft = panel->mapToScene(QPointF(0, 0));
+            const QPointF panelBottomRight = panel->mapToScene(QPointF(panel->width(), panel->height()));
+            QVERIFY2(panelTopLeft.x() >= -1, qPrintable(name));
+            QVERIFY2(panelTopLeft.y() >= -1, qPrintable(name));
+            QVERIFY2(panelBottomRight.x() <= window->width() + 1, qPrintable(name));
+            QVERIFY2(panelBottomRight.y() <= window->height() + 1, qPrintable(name));
+
+            QList<QQuickItem *> buttons;
+            std::function<void(QQuickItem *)> walk = [&](QQuickItem *from) {
+                for (QQuickItem *child : from->childItems()) {
+                    if (child->property("text").isValid() && child->property("pressed").isValid())
+                        buttons << child;
+                    walk(child);
+                }
+            };
+            walk(footer);
+            QVERIFY2(!buttons.isEmpty(), qPrintable(name));
+            for (QQuickItem *button : buttons) {
+                const QPointF topLeft = button->mapToScene(QPointF(0, 0));
+                const QPointF bottomRight = button->mapToScene(QPointF(button->width(), button->height()));
+                QVERIFY2(topLeft.x() >= -1, qPrintable(name));
+                QVERIFY2(topLeft.y() >= -1, qPrintable(name));
+                QVERIFY2(bottomRight.x() <= window->width() + 1, qPrintable(name));
+                QVERIFY2(bottomRight.y() <= window->height() + 1, qPrintable(name));
+                QVERIFY2(topLeft.x() >= panelTopLeft.x() - 1, qPrintable(name));
+                QVERIFY2(topLeft.y() >= panelTopLeft.y() - 1, qPrintable(name));
+                QVERIFY2(bottomRight.x() <= panelBottomRight.x() + 1, qPrintable(name));
+                QVERIFY2(bottomRight.y() <= panelBottomRight.y() + 1,
+                         qPrintable(QString("%1 footer button overflows the dialog: %2 > %3")
+                                        .arg(name).arg(bottomRight.y()).arg(panelBottomRight.y())));
+            }
+            QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+            QTRY_VERIFY(!dialog->property("opened").toBool());
+        };
+
+        checkFooter(QStringLiteral("confirmRemoveDialog"));
+        checkFooter(QStringLiteral("blockRemoveDialog"));
+        checkFooter(QStringLiteral("restoreConfirmDialog"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void listRowTitlesHighlightAccentOnHover() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("AddOns");
+        writeFixture(cache);
+        QVERIFY(makeAddonDir(addon));
+        QVERIFY(writeAddonManifest(addon, "SkyUI", "SkyUI", "1.0"));
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(dir.filePath("backups"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        installed.setAddonDir(addon);
+        installed.setBackupDir(dir.filePath("backups"));
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        QQuickItem *browseRow = nullptr;
+        QTRY_VERIFY((browseRow = item(window->contentItem(), "addonRow")) != nullptr);
+        auto *browseTitle = item(browseRow, "addonTitle");
+        QVERIFY(browseTitle);
+        QCOMPARE(browseRow->property("hovered").toBool(), false);
+        QCOMPARE(browseTitle->property("color").value<QColor>(), theme.foreground());
+        browseRow->setProperty("hovered", true);
+        QTRY_COMPARE(browseTitle->property("color").value<QColor>(), theme.accent());
+        browseRow->setProperty("hovered", false);
+        QTRY_COMPARE(browseTitle->property("color").value<QColor>(), theme.foreground());
+
+        QQmlProperty::write(window, "section", 1);
+        QQuickItem *installedRow = nullptr;
+        QTRY_VERIFY((installedRow = item(window->contentItem(), "installedRow")) != nullptr);
+        auto *installedTitle = item(installedRow, "installedRowTitle");
+        QVERIFY(installedTitle);
+        QCOMPARE(installedRow->property("hovered").toBool(), false);
+        QCOMPARE(installedTitle->property("color").value<QColor>(), theme.foreground());
+        installedRow->setProperty("hovered", true);
+        QTRY_COMPARE(installedTitle->property("color").value<QColor>(), theme.accent());
+        installedRow->setProperty("hovered", false);
+        QTRY_COMPARE(installedTitle->property("color").value<QColor>(), theme.foreground());
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void customThemeOverridesOmarchyPalette() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"dark\"\n"
+                                                          "accent = \"#112233\"\n"
+                                                          "background = \"#101010\"\n"
+                                                          "foreground = \"#eeeeee\"\n"
+                                                          "red = \"#aa0000\"\n"));
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(theme.background(), QColor("#101010"));
+        QCOMPARE(theme.colors().value("accent").value<QColor>(), QColor("#112233"));
+        QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
+        QVERIFY(!theme.light());
+
+        QSignalSpy changed(&theme, &Theme::changed);
+        // Disabled overrides never affect the effective palette or signal.
+        theme.setCustomTheme(false, QVariantMap{{"accent", "#ff0000"}, {"background", "#ffffff"}});
+        QCOMPARE(changed.count(), 0);
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QVERIFY(!theme.light());
+
+        const QVariantMap custom{{"accent", "#ff0000"}, {"background", "#ffffff"}};
+        theme.setCustomTheme(true, custom);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(theme.accent(), QColor("#ff0000"));
+        QCOMPARE(theme.background(), QColor("#ffffff"));
+        QCOMPARE(theme.colors().value("accent").value<QColor>(), QColor("#ff0000"));
+        QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
+        QVERIFY(theme.light());
+
+        // Re-applying identical state emits nothing.
+        theme.setCustomTheme(true, custom);
+        QCOMPARE(changed.count(), 1);
+
+        // A real color change emits once more.
+        theme.setCustomTheme(true, QVariantMap{{"accent", "#00ff00"}, {"background", "#ffffff"}});
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(theme.accent(), QColor("#00ff00"));
+
+        // Clearing the override restores the Omarchy palette and mode.
+        theme.setCustomTheme(false, QVariantMap());
+        QCOMPARE(changed.count(), 3);
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(theme.background(), QColor("#101010"));
+        QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
+        QVERIFY(!theme.light());
+
+        theme.setCustomTheme(false, QVariantMap());
+        QCOMPARE(changed.count(), 3);
+    }
+
+    void customThemeSettingsRoundTripAndReset() {
+        QTemporaryDir config, home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        QVERIFY(makeAddonDir(addon));
+
+        Backend backend(config.path(), home.path());
+        QVERIFY(!backend.customThemeEnabled());
+        QVERIFY(backend.customTheme().isEmpty());
+
+        backend.setCustomThemeColor("accent", "#FF0000");
+        backend.setCustomThemeColor("background", "#ffffff");
+        backend.setCustomThemeEnabled(true);
+        QVERIFY(backend.customThemeEnabled());
+        QCOMPARE(backend.customTheme().value("accent").toString(), QString("#ff0000"));
+        QCOMPARE(backend.customTheme().value("background").toString(), QString("#ffffff"));
+        QVERIFY(backend.saveSettings(addon, home.filePath("backups"), "live"));
+
+        Backend reopened(config.path(), home.path());
+        QVERIFY(reopened.customThemeEnabled());
+        QCOMPARE(reopened.customTheme().value("accent").toString(), QString("#ff0000"));
+        QCOMPARE(reopened.customTheme().value("background").toString(), QString("#ffffff"));
+
+        reopened.resetCustomTheme();
+        QVERIFY(reopened.customTheme().isEmpty());
+        QVERIFY(reopened.customThemeEnabled());
+
+        Backend afterReset(config.path(), home.path());
+        QVERIFY(afterReset.customThemeEnabled());
+        QVERIFY(afterReset.customTheme().isEmpty());
+    }
+
+    void qmlCustomThemeSettingsEditor() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        const QString addon = home + "/ESO/live/AddOns";
+        QVERIFY(makeAddonDir(addon));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), home);
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 4);
+
+        auto *toggle = item(window->contentItem(), "customThemeSwitch");
+        QVERIFY(toggle);
+        QVERIFY(toggle->isVisible());
+        QVERIFY(!backend.customThemeEnabled());
+        QVERIFY(QMetaObject::invokeMethod(toggle, "toggle"));
+        QTRY_VERIFY(backend.customThemeEnabled());
+        QVERIFY(toggle->property("checked").toBool());
+
+        auto *editor = item(window->contentItem(), "customThemeEditor");
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->property("visible").toBool());
+
+        QQuickItem *accentField = nullptr;
+        QTRY_VERIFY((accentField = item(window->contentItem(), "customThemeValue_accent")) != nullptr);
+        QVERIFY(accentField->isVisible());
+        accentField->setProperty("text", "#ff0000");
+        QTRY_COMPARE(backend.customTheme().value("accent").toString(), QString("#ff0000"));
+
+        auto *reset = item(window->contentItem(), "customThemeResetButton");
+        QVERIFY(reset);
+        QVERIFY(reset->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QTRY_VERIFY(backend.customTheme().isEmpty());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void fontSettingsRoundTripAndReset() {
+        QTemporaryDir config, home;
+        Backend backend(config.path(), home.path());
+        QCOMPARE(backend.fontFamily(), QString());
+        QCOMPARE(backend.fontSize(), 0);
+        QCOMPARE(backend.fontUnit(), QString("pt"));
+
+        backend.setFontFamily("DejaVu Sans");
+        backend.setFontSize(20);
+        backend.setFontUnit("px");
+        QCOMPARE(backend.fontFamily(), QString("DejaVu Sans"));
+        QCOMPARE(backend.fontSize(), 20);
+        QCOMPARE(backend.fontUnit(), QString("px"));
+
+        // Every change persists immediately, without saveSettings().
+        Backend reopened(config.path(), home.path());
+        QCOMPARE(reopened.fontFamily(), QString("DejaVu Sans"));
+        QCOMPARE(reopened.fontSize(), 20);
+        QCOMPARE(reopened.fontUnit(), QString("px"));
+
+        reopened.resetFont();
+        QCOMPARE(reopened.fontFamily(), QString());
+        QCOMPARE(reopened.fontSize(), 0);
+        QCOMPARE(reopened.fontUnit(), QString("pt"));
+        Backend afterReset(config.path(), home.path());
+        QCOMPARE(afterReset.fontFamily(), QString());
+        QCOMPARE(afterReset.fontSize(), 0);
+        QCOMPARE(afterReset.fontUnit(), QString("pt"));
+
+        // Positive sizes are clamped to 6..72; zero and negatives mean default.
+        reopened.setFontSize(1);
+        QCOMPARE(reopened.fontSize(), 6);
+        reopened.setFontSize(999);
+        QCOMPARE(reopened.fontSize(), 72);
+        reopened.setFontSize(0);
+        QCOMPARE(reopened.fontSize(), 0);
+        reopened.setFontSize(-4);
+        QCOMPARE(reopened.fontSize(), 0);
+        // Unknown units fall back to pt.
+        reopened.setFontUnit("em");
+        QCOMPARE(reopened.fontUnit(), QString("pt"));
+    }
+
+    void appFontAppliesFamilySizeAndUnits() {
+        const QFont original = QGuiApplication::font();
+        const QStringList families = QFontDatabase::families();
+        QVERIFY(!families.isEmpty());
+        const QString family = families.constFirst();
+
+        appfont::apply(family, 20, "px");
+        QFont applied = QGuiApplication::font();
+        QCOMPARE(applied.pixelSize(), 20);
+        QCOMPARE(applied.family(), family);
+
+        appfont::apply(family, 12, "pt");
+        applied = QGuiApplication::font();
+        QCOMPARE(applied.pointSizeF(), 12.0);
+        QCOMPARE(applied.family(), family);
+
+        appfont::apply(QString(), 0, "pt");
+        applied = QGuiApplication::font();
+        QCOMPARE(applied.pixelSize(), original.pixelSize());
+        QCOMPARE(applied.pointSizeF(), original.pointSizeF());
+        QCOMPARE(applied.family(), original.family());
+
+        // Restore so other slots are unaffected.
+        QGuiApplication::setFont(original);
+    }
+
+    void qmlFontSettings() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        const QString addon = home + "/ESO/live/AddOns";
+        QVERIFY(makeAddonDir(addon));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), home);
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 4);
+
+        auto *family = item(window->contentItem(), "fontFamilyCombo");
+        QVERIFY(family);
+        QVERIFY(family->isVisible());
+        auto *size = item(window->contentItem(), "fontSizeSpin");
+        QVERIFY(size);
+        QVERIFY(size->isVisible());
+        auto *unit = item(window->contentItem(), "fontUnitCombo");
+        QVERIFY(unit);
+        QVERIFY(unit->isVisible());
+        auto *reset = item(window->contentItem(), "fontResetButton");
+        QVERIFY(reset);
+        QVERIFY(reset->isVisible());
+
+        QCOMPARE(size->property("value").toInt(), 0);
+        QCOMPARE(size->property("displayText").toString(), QString("Default"));
+        QCOMPARE(unit->property("currentIndex").toInt(), 0);
+
+        unit->setProperty("currentIndex", 1);
+        QVERIFY(QMetaObject::invokeMethod(unit, "activated", Q_ARG(int, 1)));
+        QTRY_COMPARE(backend.fontUnit(), QString("px"));
+
+        backend.setFontFamily("DejaVu Sans");
+        backend.setFontSize(20);
+        QCOMPARE(backend.fontSize(), 20);
+        QVERIFY(QMetaObject::invokeMethod(reset, "clicked"));
+        QTRY_COMPARE(backend.fontFamily(), QString());
+        QTRY_COMPARE(backend.fontSize(), 0);
+        QTRY_COMPARE(backend.fontUnit(), QString("pt"));
+        QTRY_COMPARE(unit->property("currentIndex").toInt(), 0);
+        QTRY_COMPARE(size->property("value").toInt(), 0);
+        QCOMPARE(family->property("currentIndex").toInt(), 0);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void collapsedSectionsPersistAndToggle() {
+        QTemporaryDir config, home;
+        QVERIFY(write(config.filePath("settings.json"), R"({"keepMe": true})"));
+        Backend backend(config.path(), home.path());
+        QVERIFY(!backend.sectionCollapsed("settings.theme"));
+        QVERIFY(backend.collapsedSections().isEmpty());
+
+        backend.toggleSection("settings.theme");
+        QVERIFY(backend.sectionCollapsed("settings.theme"));
+        QVERIFY(backend.collapsedSections().value("settings.theme").toBool());
+        QJsonObject saved = readCatalog(config.filePath("settings.json"));
+        QVERIFY(saved.value("keepMe").toBool());
+        QCOMPARE(saved.value("collapsedSections").toObject().value("settings.theme").toBool(), true);
+
+        Backend reopened(config.path(), home.path());
+        QVERIFY(reopened.sectionCollapsed("settings.theme"));
+        reopened.toggleSection("settings.theme");
+        QVERIFY(!reopened.sectionCollapsed("settings.theme"));
+        QVERIFY(!reopened.collapsedSections().contains("settings.theme"));
+        saved = readCatalog(config.filePath("settings.json"));
+        QCOMPARE(saved.value("collapsedSections").toObject().value("settings.theme").toBool(), false);
+        QVERIFY(saved.value("keepMe").toBool());
+    }
+
+    void qmlCollapsibleSectionsCollapseAndPersist() {
+        QTemporaryDir dir;
+        const QString home = dir.filePath("home");
+        const QString addon = home + "/ESO/live/AddOns";
+        QVERIFY(makeAddonDir(addon));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), home);
+        QVERIFY(backend.saveSettings(addon, dir.filePath("backups"), "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(dir.filePath("cache"));
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+
+        backend.setCustomThemeEnabled(true);
+        QQmlProperty::write(window, "section", 4);
+        auto *themeHeader = item(window->contentItem(), "sectionHeader_settings.theme");
+        QVERIFY(themeHeader);
+        QTRY_VERIFY(themeHeader->isVisible());
+        auto *editor = item(window->contentItem(), "customThemeEditor");
+        QVERIFY(editor);
+        QTRY_VERIFY(editor->property("visible").toBool());
+        const QPointF themePoint = themeHeader->mapToScene(
+            QPointF(themeHeader->width() / 2, themeHeader->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, themePoint.toPoint());
+        QTRY_VERIFY(backend.sectionCollapsed("settings.theme"));
+        QVERIFY(backend.collapsedSections().value("settings.theme").toBool());
+        QTRY_VERIFY(!editor->property("visible").toBool());
+        QVERIFY(!editor->isVisible());
+
+        QQmlProperty::write(window, "section", 3);
+        auto *shortcutsHeader = item(window->contentItem(), "sectionHeader_help.shortcuts");
+        QVERIFY(shortcutsHeader);
+        QTRY_VERIFY(shortcutsHeader->isVisible());
+        auto *shortcutKey = item(window->contentItem(), "shortcutKey");
+        QVERIFY(shortcutKey);
+        QTRY_VERIFY(shortcutKey->isVisible());
+        QTest::qWait(50);
+        const QPointF shortcutsPoint = shortcutsHeader->mapToScene(
+            QPointF(shortcutsHeader->width() / 2, shortcutsHeader->height() / 2));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, shortcutsPoint.toPoint());
+        QTRY_VERIFY(backend.sectionCollapsed("help.shortcuts"));
+        QVERIFY(backend.collapsedSections().value("help.shortcuts").toBool());
+        QTRY_VERIFY(!shortcutKey->isVisible());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void qmlInstalledListHasRowDividers() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("ESO/live/AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(writeAddonManifest(addon, "Alpha", "Alpha", "1.0"));
+        QVERIFY(writeAddonManifest(addon, "Beta", "Beta", "1.0"));
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        KeyBindings keys(dir.filePath("config"));
+        AddonIndex index(cache);
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        installed.setAddonDir(addon);
+        installed.setBackupDir(backups);
+        BackupManager backupMgr(&index);
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("keyBindings", &keys);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 1);
+
+        auto *list = item(window->contentItem(), "installedList");
+        QVERIFY(list);
+        QTRY_COMPARE(list->property("count").toInt(), 2);
+        QTRY_VERIFY(item(window->contentItem(), "installedRow") != nullptr);
+        QTest::qWait(50);
+        int rows = 0;
+        int dividers = 0;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *from) {
+            for (QQuickItem *child : from->childItems()) {
+                if (child->objectName() == "installedRow")
+                    ++rows;
+                if (child->objectName() == "rowDivider" && child->isVisible())
+                    ++dividers;
+                walk(child);
+            }
+        };
+        walk(window->contentItem());
+        QVERIFY(rows >= 2);
+        QCOMPARE(dividers, rows);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+    void installedModelDetectsDataScripts() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns");
+        QVERIFY(writeAddonManifest(addon, "ShAddon", "Sh Addon", "1.0"));
+        QVERIFY(write(addon + "/ShAddon/DownloadNewData.sh", "#!/bin/sh\necho hi\n"));
+        QVERIFY(writeAddonManifest(addon, "BatAddon", "Bat Addon", "1.0"));
+        QVERIFY(write(addon + "/BatAddon/downloadnewdata.BAT", "@echo off\n"));
+        QVERIFY(writeAddonManifest(addon, "PlainAddon", "Plain Addon", "1.0"));
+
+        AddonIndex index(dir.filePath("cache"));
+        Installer installer(&index);
+        InstalledModel model(&index, &installer);
+        model.setAddonDir(addon);
+        auto rowFor = [&](const QString &folder) {
+            for (const QVariant &entry : model.addons())
+                if (entry.toMap().value(QStringLiteral("folder")).toString() == folder)
+                    return entry.toMap();
+            return QVariantMap();
+        };
+
+        const QVariantMap sh = rowFor("ShAddon");
+        QCOMPARE(sh.value("dataScript").toString(),
+                 QFileInfo(addon + "/ShAddon/DownloadNewData.sh").absoluteFilePath());
+        QCOMPARE(sh.value("dataScriptRunnable").toBool(), true);
+
+        const QVariantMap bat = rowFor("BatAddon");
+        QVERIFY(bat.value("dataScript").toString().endsWith("downloadnewdata.BAT", Qt::CaseInsensitive));
+        QCOMPARE(bat.value("dataScriptRunnable").toBool(), false);
+
+        const QVariantMap plain = rowFor("PlainAddon");
+        QVERIFY(plain.value("dataScript").toString().isEmpty());
+        QCOMPARE(plain.value("dataScriptRunnable").toBool(), false);
+    }
+
+    void dataScriptRunnerRefusesWhileEsoRunning() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(addon + "/DataAddon"));
+        const QString script = addon + "/DataAddon/DownloadNewData.sh";
+        QVERIFY(write(script, "#!/bin/sh\ntouch ran.marker\n"));
+
+        DataScriptRunner runner;
+        runner.setEsoRunningChecker([] { return true; });
+        QSignalSpy finished(&runner, &DataScriptRunner::finished);
+        runner.run(script, addon, backups, {"DataAddon"});
+        QVERIFY(!runner.running());
+        QCOMPARE(runner.error(), QString("Close The Elder Scrolls Online before updating add-on data."));
+        QCOMPARE(finished.count(), 1);
+        QVERIFY(!finished.first().at(0).toBool());
+        QVERIFY(!QFileInfo::exists(addon + "/DataAddon/ran.marker"));
+        QVERIFY(!QFileInfo::exists(backups + "/addons"));
+    }
+
+    void dataScriptRunnerRunsFixtureScriptAndSnapshots() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(addon + "/DataAddon"));
+        const QString script = addon + "/DataAddon/DownloadNewData.sh";
+        QVERIFY(write(script, "#!/bin/sh\necho hello\ntouch ran.marker\n"));
+
+        DataScriptRunner runner;
+        runner.setEsoRunningChecker([] { return false; });
+        QSignalSpy finished(&runner, &DataScriptRunner::finished);
+        runner.run(script, addon, backups, {"DataAddon"});
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 5000);
+        QVERIFY(finished.first().at(0).toBool());
+        QVERIFY(!runner.running());
+        QCOMPARE(runner.scriptName(), QString("DownloadNewData.sh"));
+        QVERIFY(runner.error().isEmpty());
+        QVERIFY(runner.output().contains("hello"));
+        QVERIFY(QFileInfo::exists(addon + "/DataAddon/ran.marker"));
+
+        const QStringList stamps = QDir(backups + "/addons").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        QCOMPARE(stamps.size(), 1);
+        const QString stampDir = backups + "/addons/" + stamps.first();
+        QVERIFY(QFileInfo::exists(stampDir + "/DataAddon/DownloadNewData.sh"));
+        const QJsonObject record = backup::readManifest(stampDir);
+        QCOMPARE(record.value("type").toString(), QString("pre-script"));
+        QVERIFY(record.contains("uid"));
+        bool listed = false;
+        for (const QJsonValue &value : record.value("folders").toArray())
+            if (value.toString() == QString("DataAddon"))
+                listed = true;
+        QVERIFY(listed);
+    }
+
+    void dataScriptRunnerCancelKillsSleepingScript() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        QVERIFY(QDir().mkpath(addon + "/SleepAddon"));
+        const QString script = addon + "/SleepAddon/DownloadNewData.sh";
+        QVERIFY(write(script, "#!/bin/sh\necho start\nsleep 30\n"));
+
+        DataScriptRunner runner;
+        runner.setEsoRunningChecker([] { return false; });
+        QSignalSpy finished(&runner, &DataScriptRunner::finished);
+        runner.run(script, addon, backups, {"SleepAddon"});
+        QTRY_VERIFY_WITH_TIMEOUT(runner.running(), 2000);
+        runner.cancel();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.count() > 0, 3000);
+        QVERIFY(!finished.first().at(0).toBool());
+        QVERIFY(!runner.running());
+        QVERIFY(runner.output().contains("Cancelled."));
+    }
+
+    void installedViewUpdateDataButtonUsesRunner() {
+        QTemporaryDir dir;
+        const QString cache = dir.filePath("cache");
+        const QString addon = dir.filePath("AddOns");
+        const QString backups = dir.filePath("backups");
+        writeFixture(cache);
+        QVERIFY(writeAddonManifest(addon, "SkyUI", "SkyUI", "1.0"));
+        const QString script = addon + "/SkyUI/DownloadNewData.sh";
+        QVERIFY(write(script, "#!/bin/sh\necho hi\n"));
+        QVERIFY(writeAddonManifest(addon, "DressingRoom", "Dressing Room", "1.0"));
+
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend(dir.filePath("config"), dir.filePath("home"));
+        QVERIFY(backend.saveSettings(addon, backups, "live"));
+        FakePicker picker;
+        backend.setFilePicker(&picker);
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        AddonDetails details(&index, &translator);
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(backups);
+        InstalledModel installed(&index, &installer);
+        BackupManager backupMgr(&index);
+        installed.setAddonDir(addon);
+        installed.setBackupDir(backups);
+        FakeDataScriptRunner runner;
+
+        KeyBindings keyBindings(dir.filePath("config"));
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("addonIndex", &index);
+        engine.rootContext()->setContextProperty("addonDetails", &details);
+        engine.rootContext()->setContextProperty("installer", &installer);
+        engine.rootContext()->setContextProperty("installedModel", &installed);
+        engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+        engine.rootContext()->setContextProperty("dataScriptRunner", &runner);
+        engine.rootContext()->setContextProperty("keyBindings", &keyBindings);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQmlProperty::write(window, "section", 1);
+
+        auto *list = item(window->contentItem(), "installedList");
+        QVERIFY(list);
+        QTRY_COMPARE(list->property("count").toInt(), 2);
+        QTRY_VERIFY(item(window->contentItem(), "installedRow") != nullptr);
+        QTest::qWait(50);
+
+        QList<QQuickItem *> dataButtons;
+        std::function<void(QQuickItem *)> walk = [&](QQuickItem *from) {
+            for (QQuickItem *child : from->childItems()) {
+                if (child->objectName() == "updateDataButton")
+                    dataButtons << child;
+                walk(child);
+            }
+        };
+        walk(window->contentItem());
+        QCOMPARE(dataButtons.size(), 2);
+        int visibleButtons = 0;
+        QQuickItem *button = nullptr;
+        for (QQuickItem *candidate : dataButtons) {
+            if (candidate->isVisible()) {
+                ++visibleButtons;
+                button = candidate;
+            }
+        }
+        QCOMPARE(visibleButtons, 1);
+        QVERIFY(button);
+        QCOMPARE(button->property("text").toString(), QString("Update Data"));
+        QVERIFY(button->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
+
+        auto *confirm = window->findChild<QObject *>("updateDataConfirmDialog");
+        QVERIFY(confirm);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        auto *message = window->findChild<QObject *>("updateDataConfirmMessage");
+        QVERIFY(message);
+        QVERIFY(message->property("text").toString().contains("DownloadNewData.sh"));
+        auto *runButton = window->findChild<QObject *>("updateDataRunButton");
+        QVERIFY(runButton);
+        QVERIFY(QMetaObject::invokeMethod(runButton, "clicked"));
+        QTRY_VERIFY(!confirm->property("opened").toBool());
+        QCOMPARE(runner.runCount, 1);
+        QCOMPARE(runner.lastScriptPath, QFileInfo(script).absoluteFilePath());
+        QCOMPARE(runner.lastAddonDir, addon);
+        QCOMPARE(runner.lastBackupDir, backups);
+        QCOMPARE(runner.lastFolders, QStringList{"SkyUI"});
+
+        auto *console = window->findChild<QObject *>("updateDataConsoleDialog");
+        QVERIFY(console);
+        QTRY_VERIFY(console->property("opened").toBool());
+        auto *output = window->findChild<QObject *>("updateDataOutput");
+        QVERIFY(output);
+        QVERIFY(output->property("readOnly").toBool());
+        QCOMPARE(output->property("text").toString(), QString(""));
+        auto *cancelButton = window->findChild<QObject *>("updateDataCancelButton");
+        QVERIFY(cancelButton);
+        QCOMPARE(cancelButton->property("text").toString(), QString("Close"));
+        QVERIFY(QMetaObject::invokeMethod(cancelButton, "clicked"));
+        QTRY_VERIFY(!console->property("opened").toBool());
+        QCOMPARE(runner.cancelCount, 0);
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
     }
 
 };

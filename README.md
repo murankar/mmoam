@@ -141,7 +141,10 @@ entries are logged with their pathname), atomically replaces them inside
 region whose existing price table is younger than the interval is skipped
 without downloading; TTC rate-limits (HTTP 429) rapid downloads and publishes
 about once a day, so failed downloads trigger an exponential backoff starting
-at the interval and capped at 1 hour, reset on success. It never touches
+at the interval and capped at 1 hour, reset on success. The price and trader
+searches read SavedVariables on demand when a search starts, never on a timer,
+so results reflect the game data as of that search (files are re-read only when
+they changed on disk). It never touches
 add-on source files, `Client/` or SavedVariables. The bottom of the view shows
 the service state, status message and a read-only log pane.
 
@@ -313,14 +316,18 @@ backed up before the saved folders are copied back.
   the app uses its dark fallback palette with the `#FFD60A` accent; it does not
   read KDE or GNOME color schemes.
 - **Other distributions and package formats:** Arch/pacman stays the only
-  supported format for now; planned after the Arch recipe is stable are `.deb`
-  and `.rpm` (e.g. via CMake CPack or nfpm), Flatpak — the recommended path
-  for Bazzite and other immutable systems such as Silverblue, Kinoite, Aurora
-  and Bluefin — optionally AppImage as a universal fallback, and Nix
-  packages. On immutable systems, persistent TTC mode would run a systemd
-  user unit from `~/.config/systemd/user` whose `ExecStart` is
-  `flatpak run --command=mmoam <app-id> --ttc-headless`, and the Flatpak needs
-  filesystem access to the ESO AddOns path.
+  supported format for now. Once the functionality is confirmed working, the
+  order is `.rpm` and `.deb` first (e.g. via CMake CPack or nfpm), then
+  Flatpak — the recommended path for Bazzite and other immutable systems such
+  as Silverblue, Kinoite, Aurora and Bluefin — optionally AppImage as a
+  universal fallback, and Nix packages. On immutable systems, persistent TTC
+  mode would run a systemd user unit from `~/.config/systemd/user` whose
+  `ExecStart` is `flatpak run --command=mmoam <app-id> --ttc-headless`, and the
+  Flatpak needs filesystem access to the ESO AddOns path.
+- **Windows support:** the Qt 6/C++ core is portable, but path detection
+  (Documents\Elder Scrolls Online\live\AddOns, OneDrive-redirected folders),
+  the TTC background service (Scheduled Task instead of systemd), packaging
+  (MSI or portable zip) and CI would all need a Windows port.
 
 ## Attribution and license
 

@@ -90,6 +90,41 @@ bool writeManifest(const QString &stampDir, const QString &uid, const QStringLis
     return true;
 }
 
+bool snapshotFolders(const QString &backupDir, const QString &addonDir, const QStringList &folders,
+                     const QString &uid, const QString &kind, QString *error) {
+    if (backupDir.isEmpty() || addonDir.isEmpty() || folders.isEmpty()) {
+        if (error) *error = QStringLiteral("backup-dir");
+        return false;
+    }
+    const QString stamp = stampDir(backupDir);
+    if (!QDir().mkpath(stamp)) {
+        if (error) *error = QStringLiteral("backup-dir");
+        return false;
+    }
+    QStringList copied;
+    for (const QString &folder : folders) {
+        const QString from = addonDir + QLatin1Char('/') + folder;
+        if (!QFileInfo::exists(from))
+            continue;
+        if (!copyTree(from, stamp + QLatin1Char('/') + folder, nullptr, nullptr)) {
+            QDir(stamp).removeRecursively();
+            if (error) *error = QStringLiteral("copy");
+            return false;
+        }
+        copied << folder;
+    }
+    if (copied.isEmpty()) {
+        QDir(stamp).removeRecursively();
+        if (error) *error = QStringLiteral("nothing-to-back-up");
+        return false;
+    }
+    if (!writeManifest(stamp, uid, copied, kind, error)) {
+        QDir(stamp).removeRecursively();
+        return false;
+    }
+    return true;
+}
+
 bool moveFoldersTo(const QString &stamp, const QString &addonDir, const QStringList &folders,
                    const QString &uid, const QString &kind, QString *error) {
     if (addonDir.isEmpty() || folders.isEmpty()) {

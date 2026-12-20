@@ -17,6 +17,7 @@ class InstalledModel : public QObject {
     Q_PROPERTY(int updatesAvailable READ updatesAvailable NOTIFY addonsChanged)
     Q_PROPERTY(int missingDependenciesCount READ missingDependenciesCount NOTIFY addonsChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+    Q_PROPERTY(QString dependencyNotice READ dependencyNotice NOTIFY dependencyNoticeChanged)
 
 public:
     explicit InstalledModel(AddonIndex *index, Installer *installer, QObject *parent = nullptr);
@@ -26,6 +27,7 @@ public:
     int updatesAvailable() const { return m_updates; }
     int missingDependenciesCount() const { return m_missingDependencies; }
     QString statusMessage() const { return m_statusMessage; }
+    QString dependencyNotice() const { return m_dependencyNotice; }
 
     void setAddonDir(const QString &dir);
     void setBackupDir(const QString &dir);
@@ -46,14 +48,17 @@ public:
     Q_INVOKABLE void updateAll();
     // Installs the catalog entries behind an add-on's missing dependencies.
     Q_INVOKABLE void installDependencies(const QString &key);
+    Q_INVOKABLE void clearDependencyNotice();
 
 signals:
     void addonsChanged();
     void statusMessageChanged();
+    void dependencyNoticeChanged();
 
 private:
     int rowFor(const QString &key) const;
     void setStatusMessage(const QString &message);
+    void setDependencyNotice(const QString &notice);
     void loadAppliedUpdates();
     void persistAppliedUpdates();
 
@@ -62,6 +67,7 @@ private:
     QString m_addonDir;
     QString m_backupDir;
     QString m_statusMessage;
+    QString m_dependencyNotice;
     QVariantList m_rows;
     int m_updates = 0;
     int m_missingDependencies = 0;

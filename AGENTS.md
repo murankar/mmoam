@@ -195,6 +195,9 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   skipping the download"); failed downloads trigger an exponential backoff
   (starts at the interval, capped at 1 h, paused until then) that success
   resets — TTC returns HTTP 429 on rapid polls and publishes about daily.
+  Local searches (price and trader listings) read SavedVariables on demand at
+  search time, never on a timer: results reflect the game data as of the
+  search, and files are re-read only when their mtime/size changed.
   Persistent mode runs `share/mmoam-ttc.service` → `mmoam --ttc-headless` via
   `systemctl --user` (no sudo); auto-off stops the service after the configured
   time, opening mmoam touches a heartbeat resetting the deadline, and a stopped
@@ -280,13 +283,18 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   WebEngine). Also re-check the price-table download endpoint after
   2026-12-20 (it returned HTTP 429 on 2026-12-19).
 - **Non-pacman packaging** (after the Arch recipe is stable; Arch/pacman is
-  the only supported format today): `.deb` and `.rpm` (e.g. CMake CPack or
-  nfpm), Flatpak — recommended for Bazzite and other immutable systems such as
-  Silverblue, Kinoite, Aurora and Bluefin — optionally AppImage as a universal
-  fallback, and Nix. On immutable systems, persistent TTC mode would run a
-  systemd user unit from `~/.config/systemd/user` with
+  the only supported format today). Priority order, once functionality is
+  confirmed: `.rpm` and `.deb` first (e.g. CMake CPack or nfpm), then Flatpak
+  — recommended for Bazzite and other immutable systems such as Silverblue,
+  Kinoite, Aurora and Bluefin — optionally AppImage as a universal fallback,
+  and Nix. On immutable systems, persistent TTC mode would run a systemd user
+  unit from `~/.config/systemd/user` with
   `ExecStart=flatpak run --command=mmoam <app-id> --ttc-headless`; the Flatpak
   needs filesystem access to the ESO AddOns path.
+- **Windows support**: the Qt 6/C++ core is portable; a port needs Windows ESO
+  path detection (Documents\Elder Scrolls Online\live\AddOns, OneDrive-redirected
+  Documents), a Scheduled Task instead of systemd for persistent TTC mode,
+  MSI/portable-zip packaging and Windows CI.
 - **KDE/GNOME portability**: no KDE base dependency; outside Omarchy the app
   uses a dark fallback palette with the `#FFD60A` accent and does not read KDE
   or GNOME color schemes.

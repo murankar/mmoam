@@ -29,6 +29,29 @@ ApplicationWindow {
         { name: qsTr("About"), index: 5 },
         { name: qsTr("TTC"), index: 6 }
     ]
+    // Font family choices: Default first, then the installed families sorted.
+    readonly property var fontFamilyModel: {
+        const families = Qt.fontFamilies()
+        families.sort()
+        return [qsTr("Default")].concat(families)
+    }
+    function fontFamilyIndex(family) {
+        if (family === "") return 0
+        const index = fontFamilyModel.indexOf(family)
+        return index >= 0 ? index : 0
+    }
+    // Every editable Omarchy theme key, grouped for the custom theme editor.
+    readonly property var themeGroups: [
+        { title: qsTr("Core"), keys: ["accent", "selection", "muted", "background",
+                                      "dark_background", "darker_background", "lighter_background"] },
+        { title: qsTr("Text"), keys: ["foreground", "dark_foreground", "light_foreground", "bright_foreground"] },
+        { title: qsTr("Semantic"), keys: ["red", "yellow", "orange", "green", "cyan", "blue", "magenta", "brown"] },
+        { title: qsTr("Bright"), keys: ["bright_red", "bright_yellow", "bright_green", "bright_cyan",
+                                        "bright_blue", "bright_magenta"] },
+        { title: qsTr("Borders & misc"), keys: ["active_border_color", "active_tab_background",
+                                                "hyprland_active_border", "hyprland_inactive_border",
+                                                "icon_mark", "splash_accent", "splash_foreground"] }
+    ]
     // Dialogs swallow keys themselves; search fields only quiet single-key
     // shortcuts. Escape still works while a search field has the keyboard.
     readonly property bool dialogOpen: dependencyDialog.opened || firstRun.opened || aboutDialog.opened
@@ -105,6 +128,10 @@ ApplicationWindow {
         // switch, toggle fallback), since a user pick breaks its binding.
         function onServerDirChanged() { serverCombo.currentIndex = win.serverIndexFor(backend.serverDir) }
         function onPtsEnabledChanged() { ptsEnabledSwitch.checked = backend.ptsEnabled }
+        // Keep the font controls in step after a reset or an external change.
+        function onFontFamilyChanged() { fontFamilyCombo.currentIndex = win.fontFamilyIndex(backend.fontFamily) }
+        function onFontSizeChanged() { fontSizeSpin.value = backend.fontSize }
+        function onFontUnitChanged() { fontUnitCombo.currentIndex = backend.fontUnit === "px" ? 1 : 0 }
     }
 
     // Every key is read from the registry, so rebinding takes effect at once.
@@ -367,6 +394,254 @@ ApplicationWindow {
                                     elide: Text.ElideRight
                                 }
 
+                                // Appearance: optional user palette over the
+                                // Omarchy theme, saved and applied live.
+                                CollapsibleSection {
+                                    id: appearanceSection
+                                    objectName: "appearanceSection"
+                                    sectionId: "settings.appearance"
+                                    title: qsTr("Appearance")
+                                    collapsed: backend.collapsedSections[sectionId] === true
+                                    onToggleRequested: backend.toggleSection(sectionId)
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    Layout.topMargin: 4
+
+                                    Switch {
+                                        id: customThemeSwitch
+                                        objectName: "customThemeSwitch"
+                                        text: qsTr("Use custom theme")
+                                        checked: backend.customThemeEnabled
+                                        onCheckedChanged: backend.customThemeEnabled = checked
+                                    }
+                                    Button {
+                                        id: customThemeResetButton
+                                        objectName: "customThemeResetButton"
+                                        visible: backend.customThemeEnabled
+                                        text: qsTr("Reset to Omarchy theme")
+                                        focusPolicy: Qt.NoFocus
+                                        Material.roundedScale: theme.radius
+                                        onClicked: backend.resetCustomTheme()
+                                    }
+                                }
+
+                                CollapsibleSection {
+                                    id: themeSection
+                                    sectionId: "settings.theme"
+                                    title: qsTr("Theme")
+                                    collapsed: backend.collapsedSections[sectionId] === true
+                                    onToggleRequested: backend.toggleSection(sectionId)
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+
+                                    // Compact inner scroller keeps all keys
+                                    // within the window; rows elide and clip
+                                    // like TtcView.
+                                    Flickable {
+                                        objectName: "customThemeEditor"
+                                        visible: backend.customThemeEnabled && !themeSection.collapsed
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        Layout.preferredHeight: visible ? 230 : 0
+                                        clip: true
+                                        contentWidth: width
+                                        contentHeight: customThemeGroupsColumn.implicitHeight
+
+                                        ColumnLayout {
+                                            id: customThemeGroupsColumn
+                                            width: parent.width
+                                            spacing: 8
+
+                                            Repeater {
+                                                model: win.themeGroups
+                                                delegate: ColumnLayout {
+                                                    id: themeGroup
+                                                    required property var modelData
+                                                    Layout.fillWidth: true
+                                                    Layout.minimumWidth: 0
+                                                    spacing: 4
+                                                    clip: true
+
+                                                    Label {
+                                                        Layout.fillWidth: true
+                                                        text: themeGroup.modelData.title
+                                                        font.bold: true
+                                                        elide: Text.ElideRight
+                                                    }
+                                                    Repeater {
+                                                        model: themeGroup.modelData.keys
+                                                        delegate: RowLayout {
+                                                            id: themeKeyRow
+                                                            required property string modelData
+                                                            Layout.fillWidth: true
+                                                            Layout.minimumWidth: 0
+                                                            spacing: 8
+                                                            clip: true
+
+                                                            Label {
+                                                                Layout.fillWidth: true
+                                                                Layout.minimumWidth: 0
+                                                                text: themeKeyRow.modelData
+                                                                elide: Text.ElideRight
+                                                                color: theme.colors.muted || theme.foreground
+                                                                font.pixelSize: 12
+                                                            }
+                                                            Rectangle {
+                                                                objectName: "customThemeSwatch_" + themeKeyRow.modelData
+                                                                implicitWidth: 20
+                                                                implicitHeight: 20
+                                                                color: backend.customTheme[themeKeyRow.modelData] !== undefined
+                                                                       ? backend.customTheme[themeKeyRow.modelData]
+                                                                       : (theme.colors[themeKeyRow.modelData] || theme.background)
+                                                                border.width: 1
+                                                                border.color: theme.colors.muted || theme.foreground
+                                                            }
+                                                            TextField {
+                                                                id: customThemeField
+                                                                objectName: "customThemeValue_" + themeKeyRow.modelData
+                                                                Layout.preferredWidth: 110
+                                                                Layout.minimumWidth: 90
+                                                                selectByMouse: true
+                                                                Material.roundedScale: theme.radius
+                                                                text: backend.customTheme[themeKeyRow.modelData] !== undefined
+                                                                      ? backend.customTheme[themeKeyRow.modelData]
+                                                                      : (theme.colors[themeKeyRow.modelData] !== undefined
+                                                                         ? String(theme.colors[themeKeyRow.modelData]) : "")
+                                                                onTextChanged: {
+                                                                    const key = themeKeyRow.modelData
+                                                                    const typed = text.toLowerCase()
+                                                                    if (!/^#[0-9a-fA-F]{6}$/.test(typed))
+                                                                        return
+                                                                    const current = backend.customTheme[key]
+                                                                    if (current !== undefined && current.toString().toLowerCase() === typed)
+                                                                        return
+                                                                    const baseValue = theme.colors[key] !== undefined
+                                                                                    ? String(theme.colors[key]).toLowerCase() : ""
+                                                                    if (current === undefined && baseValue === typed)
+                                                                        return
+                                                                    backend.setCustomThemeColor(key, typed)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // App-wide font override: family, size
+                                // and unit, saved and applied live.
+                                CollapsibleSection {
+                                    id: fontSection
+                                    sectionId: "settings.font"
+                                    title: qsTr("Font")
+                                    collapsed: backend.collapsedSections[sectionId] === true
+                                    onToggleRequested: backend.toggleSection(sectionId)
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        spacing: 8
+                                        clip: true
+
+                                        ComboBox {
+                                            id: fontFamilyCombo
+                                            objectName: "fontFamilyCombo"
+                                            Layout.fillWidth: true
+                                            Layout.minimumWidth: 0
+                                            Layout.preferredWidth: 280
+                                            model: win.fontFamilyModel
+                                            currentIndex: win.fontFamilyIndex(backend.fontFamily)
+                                            Material.roundedScale: theme.radius
+                                            onActivated: function (index) {
+                                                backend.fontFamily = index > 0 ? String(win.fontFamilyModel[index]) : ""
+                                            }
+                                        }
+                                        ColumnLayout {
+                                            Layout.minimumWidth: 0
+                                            spacing: 2
+                                            Label {
+                                                text: qsTr("Font size")
+                                                color: theme.colors.muted || theme.foreground
+                                                font.pixelSize: 12
+                                            }
+                                            SpinBox {
+                                                id: fontSizeSpin
+                                                objectName: "fontSizeSpin"
+                                                Layout.preferredWidth: 128
+                                                Layout.minimumWidth: 110
+                                                from: 0
+                                                to: 72
+                                                editable: true
+                                                textFromValue: function (value) {
+                                                    return value === 0 ? qsTr("Default") : String(value)
+                                                }
+                                                valueFromText: function (text) {
+                                                    if (text === qsTr("Default")) return 0
+                                                    const parsed = parseInt(text, 10)
+                                                    if (isNaN(parsed) || parsed <= 0) return 0
+                                                    return Math.max(6, Math.min(72, parsed))
+                                                }
+                                                value: backend.fontSize
+                                                Material.roundedScale: theme.radius
+                                                onValueModified: {
+                                                    // 1..5 are not valid overrides; snap them up to 6.
+                                                    const snapped = value > 0 && value < 6 ? 6 : value
+                                                    if (snapped !== value)
+                                                        fontSizeSpin.value = snapped
+                                                    backend.fontSize = snapped
+                                                }
+                                            }
+                                        }
+                                        ColumnLayout {
+                                            Layout.minimumWidth: 0
+                                            spacing: 2
+                                            Label {
+                                                text: qsTr("Unit")
+                                                color: theme.colors.muted || theme.foreground
+                                                font.pixelSize: 12
+                                            }
+                                            ComboBox {
+                                                id: fontUnitCombo
+                                                objectName: "fontUnitCombo"
+                                                Layout.preferredWidth: 76
+                                                Layout.minimumWidth: 64
+                                                model: [qsTr("pt"), qsTr("px")]
+                                                currentIndex: backend.fontUnit === "px" ? 1 : 0
+                                                Material.roundedScale: theme.radius
+                                                onActivated: function (index) {
+                                                    backend.fontUnit = index === 1 ? "px" : "pt"
+                                                }
+                                            }
+                                        }
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Button {
+                                            id: fontResetButton
+                                            objectName: "fontResetButton"
+                                            text: qsTr("Reset font")
+                                            focusPolicy: Qt.NoFocus
+                                            Material.roundedScale: theme.radius
+                                            onClicked: backend.resetFont()
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
+                                }
+
+                                CollapsibleSection {
+                                    id: foldersSection
+                                    sectionId: "settings.folders"
+                                    title: qsTr("Folders")
+                                    collapsed: backend.collapsedSections[sectionId] === true
+                                    onToggleRequested: backend.toggleSection(sectionId)
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+
                                 TextField {
                                     id: addonField
                                     objectName: "addonField"
@@ -399,20 +674,33 @@ ApplicationWindow {
                                 }
                                 Repeater {
                                     model: backend.candidates
-                                    delegate: Button {
-                                        id: candidateButton
+                                    delegate: ColumnLayout {
+                                        id: candidateRow
                                         required property var modelData
                                         required property int index
                                         Layout.fillWidth: true
-                                        flat: true
-                                        focusPolicy: Qt.NoFocus
-                                        Material.roundedScale: theme.radius
-                                        onClicked: backend.applyCandidate(index)
-                                        contentItem: Label {
-                                            text: candidateButton.modelData.label + " — " + candidateButton.modelData.addonDir
-                                            elide: Text.ElideMiddle
-                                            verticalAlignment: Text.AlignVCenter
-                                            color: theme.foreground
+                                        Layout.minimumWidth: 0
+                                        spacing: 2
+                                        Button {
+                                            id: candidateButton
+                                            Layout.fillWidth: true
+                                            flat: true
+                                            focusPolicy: Qt.NoFocus
+                                            Material.roundedScale: theme.radius
+                                            onClicked: backend.applyCandidate(candidateRow.index)
+                                            contentItem: Label {
+                                                text: candidateRow.modelData.label + " — " + candidateRow.modelData.addonDir
+                                                elide: Text.ElideMiddle
+                                                verticalAlignment: Text.AlignVCenter
+                                                color: theme.foreground
+                                            }
+                                        }
+                                        Rectangle {
+                                            objectName: "rowDivider"
+                                            Layout.fillWidth: true
+                                            Layout.preferredHeight: 1
+                                            color: theme.colors.selection || theme.background
+                                            opacity: 0.7
                                         }
                                     }
                                 }
@@ -448,12 +736,36 @@ ApplicationWindow {
                                     Item { Layout.fillWidth: true }
                                 }
 
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 4
+                                    text: qsTr("Server folder")
+                                    font.bold: true
+                                }
+                                ComboBox {
+                                    id: serverCombo
+                                    objectName: "serverCombo"
+                                    Layout.fillWidth: true
+                                    model: backend.ptsEnabled
+                                           ? [qsTr("Live NA"), qsTr("Live EU"), qsTr("PTS")]
+                                           : [qsTr("Live NA"), qsTr("Live EU")]
+                                    currentIndex: win.serverIndexFor(backend.serverDir)
+                                    onActivated: backend.serverDir = win.serverDirForIndex(index)
+                                    Material.roundedScale: theme.radius
+                                }
+                                }
+
                                 // PTS is opt-in: enabling it offers a one-time
                                 // copy into the sibling pts folder.
-                                ColumnLayout {
+                                CollapsibleSection {
+                                    id: ptsSection
+                                    sectionId: "settings.pts"
+                                    title: qsTr("PTS")
+                                    collapsed: backend.collapsedSections[sectionId] === true
+                                    onToggleRequested: backend.toggleSection(sectionId)
                                     Layout.fillWidth: true
-                                    Layout.topMargin: 8
-                                    spacing: 4
+                                    Layout.minimumWidth: 0
+
                                     Switch {
                                         id: ptsEnabledSwitch
                                         objectName: "ptsEnabledSwitch"
@@ -480,25 +792,17 @@ ApplicationWindow {
                                     }
                                 }
 
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Server folder")
-                                    font.bold: true
-                                }
-                                ComboBox {
-                                    id: serverCombo
-                                    objectName: "serverCombo"
-                                    Layout.fillWidth: true
-                                    model: backend.ptsEnabled
-                                           ? [qsTr("Live NA"), qsTr("Live EU"), qsTr("PTS")]
-                                           : [qsTr("Live NA"), qsTr("Live EU")]
-                                    currentIndex: win.serverIndexFor(backend.serverDir)
-                                    onActivated: backend.serverDir = win.serverDirForIndex(index)
-                                    Material.roundedScale: theme.radius
-                                }
-
                                 // Key bindings: one row per action, with live
                                 // capture, conflict feedback and reset.
+                                CollapsibleSection {
+                                    id: keyBindingsCollapsible
+                                    sectionId: "settings.keybindings"
+                                    title: qsTr("Key bindings")
+                                    collapsed: backend.collapsedSections[sectionId] === true
+                                    onToggleRequested: backend.toggleSection(sectionId)
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+
                                 ColumnLayout {
                                     id: keyBindingsSection
                                     objectName: "keyBindingsSection"
@@ -575,12 +879,6 @@ ApplicationWindow {
                                         if (name === "") return ""
                                         parts.push(name)
                                         return parts.join("+")
-                                    }
-
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: qsTr("Key bindings")
-                                        font.bold: true
                                     }
 
                                     Item {
@@ -678,6 +976,7 @@ ApplicationWindow {
                                             keyBindingsSection.message = qsTr("All shortcuts are back to their defaults.")
                                         }
                                     }
+                                }
                                 }
 
                                 Button {
@@ -899,68 +1198,74 @@ ApplicationWindow {
             }
         }
 
-        footer: RowLayout {
-            spacing: 8
-            Layout.minimumWidth: 0
-            LayoutMirroring.enabled: win.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            Button {
-                id: dependencyCancelButton
-                objectName: "dependencyCancelButton"
+        footer: Item {
+            implicitHeight: dependencyFooter.implicitHeight + 20
+            RowLayout {
+                id: dependencyFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
                 Layout.minimumWidth: 0
-                Layout.maximumWidth: 120
-                text: qsTr("Cancel")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: installer.cancelConfirmation()
-                contentItem: Label {
-                    text: dependencyCancelButton.text
-                    font: dependencyCancelButton.font
-                    color: theme.foreground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Button {
+                    id: dependencyCancelButton
+                    objectName: "dependencyCancelButton"
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: 120
+                    text: qsTr("Cancel")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: installer.cancelConfirmation()
+                    contentItem: Label {
+                        text: dependencyCancelButton.text
+                        font: dependencyCancelButton.font
+                        color: theme.foreground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                    }
                 }
-            }
-            Item { Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 0 }
-            Button {
-                id: dependencyDeclineButton
-                objectName: "dependencyDeclineButton"
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.maximumWidth: 240
-                text: qsTr("Install without dependencies")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: installer.confirmWithoutDependencies()
-                contentItem: Label {
-                    text: dependencyDeclineButton.text
-                    font: dependencyDeclineButton.font
-                    color: theme.foreground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
+                Item { Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredWidth: 0 }
+                Button {
+                    id: dependencyDeclineButton
+                    objectName: "dependencyDeclineButton"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: 240
+                    text: qsTr("Install without dependencies")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: installer.confirmWithoutDependencies()
+                    contentItem: Label {
+                        text: dependencyDeclineButton.text
+                        font: dependencyDeclineButton.font
+                        color: theme.foreground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                    }
                 }
-            }
-            Button {
-                id: dependencyConfirmButton
-                objectName: "dependencyConfirmButton"
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.maximumWidth: 240
-                text: qsTr("Install with dependencies")
-                highlighted: true
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: installer.confirmWithDependencies()
-                background: Rectangle { color: theme.accent; radius: Math.min(4, theme.radius) }
-                contentItem: Label {
-                    text: dependencyConfirmButton.text
-                    font: dependencyConfirmButton.font
-                    color: theme.accentForeground
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
+                Button {
+                    id: dependencyConfirmButton
+                    objectName: "dependencyConfirmButton"
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.maximumWidth: 240
+                    text: qsTr("Install with dependencies")
+                    highlighted: true
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: installer.confirmWithDependencies()
+                    background: Rectangle { color: theme.accent; radius: Math.min(4, theme.radius) }
+                    contentItem: Label {
+                        text: dependencyConfirmButton.text
+                        font: dependencyConfirmButton.font
+                        color: theme.accentForeground
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                    }
                 }
             }
         }
@@ -993,30 +1298,36 @@ ApplicationWindow {
             LayoutMirroring.enabled: win.rightToLeft
             text: qsTr("Set the ESO add-on folder and your backup folder in Settings before using MMO Addon Manager.")
         }
-        footer: RowLayout {
-            spacing: 8
-            LayoutMirroring.enabled: win.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            Item { Layout.fillWidth: true }
-            Button {
-                text: qsTr("Later")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: firstRun.close()
-            }
-            Button {
-                id: openSettingsButton
-                objectName: "firstRunSettingsButton"
-                text: qsTr("Open Settings")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: { firstRun.close(); win.openSection(4) }
-                contentItem: Label {
-                    text: openSettingsButton.text
-                    font: openSettingsButton.font
-                    color: theme.accent
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+        footer: Item {
+            implicitHeight: firstRunFooter.implicitHeight + 20
+            RowLayout {
+                id: firstRunFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    text: qsTr("Later")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: firstRun.close()
+                }
+                Button {
+                    id: openSettingsButton
+                    objectName: "firstRunSettingsButton"
+                    text: qsTr("Open Settings")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: { firstRun.close(); win.openSection(4) }
+                    contentItem: Label {
+                        text: openSettingsButton.text
+                        font: openSettingsButton.font
+                        color: theme.accent
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
         }
@@ -1158,37 +1469,43 @@ ApplicationWindow {
                 text: qsTr("Make this a permanent choice (undo in Settings)")
             }
         }
-        footer: RowLayout {
-            spacing: 8
-            LayoutMirroring.enabled: win.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            Item { Layout.fillWidth: true }
-            Button {
-                objectName: "ptsCopySkipButton"
-                text: qsTr("Skip")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: {
-                    backend.answerPtsCopy(false, ptsCopyPermanent.checked)
-                    ptsCopyDialog.close()
+        footer: Item {
+            implicitHeight: ptsCopyFooter.implicitHeight + 20
+            RowLayout {
+                id: ptsCopyFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    objectName: "ptsCopySkipButton"
+                    text: qsTr("Skip")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        backend.answerPtsCopy(false, ptsCopyPermanent.checked)
+                        ptsCopyDialog.close()
+                    }
                 }
-            }
-            Button {
-                id: ptsCopyConfirmButton
-                objectName: "ptsCopyConfirmButton"
-                text: qsTr("Copy")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: {
-                    backend.answerPtsCopy(true, ptsCopyPermanent.checked)
-                    ptsCopyDialog.close()
-                }
-                contentItem: Label {
-                    text: ptsCopyConfirmButton.text
-                    font: ptsCopyConfirmButton.font
-                    color: theme.accent
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                Button {
+                    id: ptsCopyConfirmButton
+                    objectName: "ptsCopyConfirmButton"
+                    text: qsTr("Copy")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        backend.answerPtsCopy(true, ptsCopyPermanent.checked)
+                        ptsCopyDialog.close()
+                    }
+                    contentItem: Label {
+                        text: ptsCopyConfirmButton.text
+                        font: ptsCopyConfirmButton.font
+                        color: theme.accent
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
         }
@@ -1227,37 +1544,43 @@ ApplicationWindow {
                 text: qsTr("Make this a permanent choice (undo in Settings)")
             }
         }
-        footer: RowLayout {
-            spacing: 8
-            LayoutMirroring.enabled: win.rightToLeft
-            LayoutMirroring.childrenInherit: true
-            Item { Layout.fillWidth: true }
-            Button {
-                objectName: "ptsSwitchStayButton"
-                text: qsTr("Stay on current server")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: {
-                    backend.answerPtsSwitch(false, ptsSwitchPermanent.checked)
-                    ptsSwitchDialog.close()
+        footer: Item {
+            implicitHeight: ptsSwitchFooter.implicitHeight + 20
+            RowLayout {
+                id: ptsSwitchFooter
+                anchors.fill: parent
+                anchors.margins: 10
+                spacing: 8
+                LayoutMirroring.enabled: win.rightToLeft
+                LayoutMirroring.childrenInherit: true
+                Item { Layout.fillWidth: true }
+                Button {
+                    objectName: "ptsSwitchStayButton"
+                    text: qsTr("Stay on current server")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        backend.answerPtsSwitch(false, ptsSwitchPermanent.checked)
+                        ptsSwitchDialog.close()
+                    }
                 }
-            }
-            Button {
-                id: ptsSwitchConfirmButton
-                objectName: "ptsSwitchConfirmButton"
-                text: qsTr("Switch to PTS")
-                focusPolicy: Qt.NoFocus
-                Material.roundedScale: theme.radius
-                onClicked: {
-                    backend.answerPtsSwitch(true, ptsSwitchPermanent.checked)
-                    ptsSwitchDialog.close()
-                }
-                contentItem: Label {
-                    text: ptsSwitchConfirmButton.text
-                    font: ptsSwitchConfirmButton.font
-                    color: theme.accent
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
+                Button {
+                    id: ptsSwitchConfirmButton
+                    objectName: "ptsSwitchConfirmButton"
+                    text: qsTr("Switch to PTS")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        backend.answerPtsSwitch(true, ptsSwitchPermanent.checked)
+                        ptsSwitchDialog.close()
+                    }
+                    contentItem: Label {
+                        text: ptsSwitchConfirmButton.text
+                        font: ptsSwitchConfirmButton.font
+                        color: theme.accent
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
                 }
             }
         }
