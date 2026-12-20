@@ -1,0 +1,67 @@
+{
+    "id": "com.uritechlab.mmoam",
+    "runtime": "org.kde.Platform",
+    "runtime-version": "6.11",
+    "sdk": "org.kde.Sdk",
+    "command": "mmoam",
+    "rename-desktop-file": "mmoam.desktop",
+    "rename-icon": "mmoam",
+    "finish-args": [
+        "--socket=wayland",
+        "--socket=fallback-x11",
+        "--share=ipc",
+        "--device=dri",
+        "--share=network",
+        "--talk-name=org.freedesktop.portal.Desktop",
+        "--filesystem=home",
+        "--filesystem=xdg-documents",
+        "--filesystem=xdg-download"
+    ],
+    "cleanup": [
+        "/include",
+        "/lib/pkgconfig",
+        "/man",
+        "/share/doc",
+        "/share/gtk-doc",
+        "/share/man",
+        "/share/pkgconfig",
+        "/lib/systemd",
+        "*.la",
+        "*.a"
+    ],
+    "modules": [
+        {
+            "name": "mmoam",
+            "buildsystem": "cmake-ninja",
+            "builddir": true,
+            "config-opts": [
+                "-DCMAKE_BUILD_TYPE=Release"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": "../..",
+                    "skip": [
+                        ".git",
+                        ".makepkg",
+                        "build",
+                        "build-flatpak",
+                        "mmoam-0.1.0-1-x86_64.pkg.tar.zst",
+                        "backups.png",
+                        "screenshot.png"
+                    ]
+                },
+                {
+                    "type": "shell",
+                    "commands": [
+                        "sed -i 's/^Exec=mmoam %f$/Exec=mmoam/' share/mmoam.desktop"
+                    ]
+                }
+            ],
+            "post-install": [
+                "install -Dm644 ../packaging/flatpak/com.uritechlab.mmoam.metainfo.xml /app/share/metainfo/com.uritechlab.mmoam.metainfo.xml",
+                "install -Dm644 ../LICENSE /app/share/licenses/com.uritechlab.mmoam/LICENSE"
+            ]
+        }
+    ]
+}

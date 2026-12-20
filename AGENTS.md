@@ -24,17 +24,28 @@ the checked-out code at HEAD.
 
 ## 2. Current status (verified at HEAD)
 
-- Branch `master`, HEAD `d463365` ("Add PTS server support and native TTC
-  price-table updater"); the working tree is clean.
+- Branch `master`, HEAD `adc0072` ("Polish README and add app screenshots");
+  the working tree is clean.
 - `bin/test` is green offscreen. `makepkg -f` builds
   `mmoam-0.1.0-1-x86_64.pkg.tar.zst`, and this VM has the package installed:
   `pacman -Q mmoam` → `mmoam 0.1.0-1`.
+- The Flatpak manifest in `packaging/flatpak/` is written, JSON-valid and
+  **built**: `flatpak-builder` 1.4.12 is installed on this VM, and
+  `org.kde.Platform//6.11` / `org.kde.Sdk//6.11` are installed for the user.
+  The manifest builds and installs as `com.uritechlab.mmoam` 0.1.0;
+  `flatpak run com.uritechlab.mmoam --version` prints `mmoam 0.1.0`.
+  A **user-level** `flathub` remote was added for this (the pre-existing one
+  was system-level only, so `--user` installs failed with
+  `No remote refs found for 'flathub'`); its flathub signing key was
+  imported with `flatpak remote-modify --user --gpg-import=...`, so the
+  remote stays GPG-verified.
 - The repo was developed on this VM (`uri@192.168.1.41`) and cloned to the
   desktop host **Uri-Desktop (192.168.1.194)**. The desktop has the real ESO
   install; the VM does not, so tests here use fake homes and zip fixtures.
-- Generated artifacts (`build/`, `.makepkg/`, `*.pkg.tar.zst`) are gitignored —
-  never commit them. `.makepkg/` is makepkg's `BUILDDIR`; do **not** gitignore
-  `/src/`, which is tracked source.
+- Generated artifacts (`build/`, `.makepkg/`, `build-flatpak/`,
+  `*.pkg.tar.zst`) are gitignored — never commit them. `.makepkg/` is
+  makepkg's `BUILDDIR`; do **not** gitignore `/src/`, which is tracked
+  source.
 
 ## 3. Build / test / package / inspect
 
@@ -54,6 +65,8 @@ cmake --install build --prefix ~/.local   # try in the launcher before packaging
 [ -f build/install_manifest.txt ] && xargs rm -f < build/install_manifest.txt  # remove a ~/.local shadow after installing the package
 cpack -G DEB                    # Debian/Ubuntu package (from the build dir)
 cpack -G RPM                    # Fedora/openSUSE package (needs rpmbuild)
+flatpak-builder --install --user --force-clean build-flatpak packaging/flatpak/com.uritechlab.mmoam.json  # Flatpak
+flatpak run com.uritechlab.mmoam   # run the Flatpak build
 ```
 
 - `qmllint` emits three harmless `Member "layoutDirection" not found on type
@@ -74,6 +87,23 @@ cpack -G RPM                    # Fedora/openSUSE package (needs rpmbuild)
   `CPACK_DEBIAN_PACKAGE_DEPENDS` / `CPACK_RPM_PACKAGE_REQUIRES` are
   best-effort per distro, derived from the PKGBUILD's `qt6-base`,
   `qt6-declarative`, `qt6-svg`, `qt6-wayland` and `libarchive`.
+- **Flatpak packaging** (`packaging/flatpak/`): the manifest builds from the
+  checkout (`"type": "dir"`, `"path": "../.."`, resolved relative to the
+  manifest's own directory) with `cmake-ninja`, so `cmake`/`ninja` come from
+  `org.kde.Sdk` — no host build tools. The app-ID-named exported files come
+  from flatpak-builder's `rename-desktop-file` / `rename-icon` properties,
+  which also rewrite the desktop file's `Icon=` key; a `shell` source
+  rewrites the desktop file's `Exec=` line in the build-tree copy only, so
+  the repo's `share/mmoam.desktop` (which the Arch, `.deb` and `.rpm`
+  packages install as `mmoam.desktop`) is left untouched. The manifest's
+  `cleanup` removes `/lib/systemd`, because the CMake `install()` rules put
+  the TTC unit in `/app/lib/systemd/user`, where the host's systemd never
+  looks. The Flatpak is **built and installed here**: `flatpak-builder` 1.4.12
+  is installed, and the build produced `com.uritechlab.mmoam` 0.1.0 with no
+  missing libraries or QML modules (the QML modules live in the runtime's
+  `/usr/lib/qml`, not under `/app`). Validate the manifest with
+  `python3 -m json.tool` / `jq -e .` and the metainfo with
+  `appstreamcli validate --no-net packaging/flatpak/com.uritechlab.mmoam.metainfo.xml`.
 - Look harness — never launch the GUI window from an agent shell:
 
   ```sh
@@ -131,6 +161,11 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   `PKGBUILD` — Arch recipe (checkout is the source, `.makepkg/` is build dir).
   `CMakeLists.txt` also carries the CPack configuration for the DEB and RPM
   packages (§3).
+  `packaging/flatpak/` — Flatpak manifest for `com.uritechlab.mmoam` on
+  `org.kde.Platform//6.11`, plus the AppStream metainfo and a README
+  explaining the finish-args and the build. The app-ID-named desktop file
+  and icon are produced by flatpak-builder's `rename-*` properties, not by
+  extra files in the tree. Not published to any remote.
   `bin/build`, `bin/test`, `bin/package` — dev scripts. `CMakeLists.txt`,
   `LICENSE`, `README.md`, `.github/workflows/test.yml` (Arch container,
   unprivileged user, `dbus-run-session`).
@@ -307,13 +342,22 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 - **Non-pacman packaging**: **`.deb` and `.rpm` are done** — CMake CPack
   builds both from the shared `install()` rules (§3); `bin/package` runs it.
   The dependency names are best-effort per distro and still need a real
-  Debian/Ubuntu and Fedora/openSUSE test install. Still open, in the same
-  priority order: Flatpak — recommended for Bazzite and other immutable
-  systems such as Silverblue, Kinoite, Aurora and Bluefin — optionally
-  AppImage as a universal fallback, and Nix. On immutable systems, persistent
-  TTC mode would run a systemd user unit from `~/.config/systemd/user` with
-  `ExecStart=flatpak run --command=mmoam <app-id> --ttc-headless`; the Flatpak
-  needs filesystem access to the ESO AddOns path.
+  Debian/Ubuntu and Fedora/openSUSE test install. **The Flatpak is built** —
+  `packaging/flatpak/com.uritechlab.mmoam.json`, app ID
+  `com.uritechlab.mmoam` on `org.kde.Platform//6.11` (a real branch on the
+  configured `flathub` remote); it builds and installs here as
+  `com.uritechlab.mmoam` 0.1.0, but it is **not published** (not submitted to
+  Flathub, no remote to install from). Still open, in the same priority order:
+  publish the Flatpak,
+  optionally AppImage as a universal fallback, and Nix. On immutable systems,
+  persistent TTC mode runs a systemd user unit from `~/.config/systemd/user`
+  with `ExecStart=flatpak run --command=mmoam com.uritechlab.mmoam
+  --ttc-headless`; the unit cannot live in the Flatpak, because systemd
+  never reads unit files from inside a sandbox. The Flatpak needs filesystem
+  access to the ESO AddOns path — the manifest uses `--filesystem=home`
+  because Steam libraries (`libraryfolders.vdf`) and the user-chosen backup
+  folder can be anywhere on disk; `packaging/flatpak/README.md` documents the
+  narrower alternative.
 - **Windows support**: the Qt 6/C++ core is portable; a port needs Windows ESO
   path detection (Documents\Elder Scrolls Online\live\AddOns, OneDrive-redirected
   Documents), a Scheduled Task instead of systemd for persistent TTC mode,

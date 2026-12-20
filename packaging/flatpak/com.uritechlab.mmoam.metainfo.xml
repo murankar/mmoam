@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 UriX3 -->
+<component type="desktop-application">
+  <id>com.uritechlab.mmoam</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+
+  <name>MMO Addon Manager</name>
+  <summary>Manage Elder Scrolls Online add-ons</summary>
+
+  <description>
+    <p>
+      MMO Addon Manager (mmoam) is a small, keyboard-first desktop app for
+      managing The Elder Scrolls Online add-ons. It browses the public mmoui
+      catalog, installs and updates add-ons, resolves their dependencies,
+      removes them with a backup, and snapshots your SavedVariables. It is a
+      native Linux alternative to the existing ESO add-on managers, with a
+      keyboard workflow.
+    </p>
+    <p>Highlights:</p>
+    <ul>
+      <li>Browse the mmoui catalog with cached search, category and installed-state filters, and install several add-ons at once.</li>
+      <li>Master–detail pane with the ESOUI image, metadata, a plain-text description and a collapsible changelog; details are cached on disk, so they keep working offline.</li>
+      <li>Update detection against mmoui's canonical version, with explicit per-add-on and bulk updates — there are no auto-updates.</li>
+      <li>Transitive dependency resolution from each archive's manifest, with a confirm/decline dialog before anything is moved into AddOns.</li>
+      <li>Backups of SavedVariables and of add-on folders, with a pre-restore safety snapshot and rollback on failure.</li>
+      <li>Dependency-aware removal: add-ons needed by others cannot be removed, and libraries left unused by a removal are offered up with a backed-up cleanup.</li>
+      <li>Every action has a key; every binding can be changed in Settings and is listed in the Help view.</li>
+    </ul>
+    <p>
+      The app detects Elder Scrolls Online under Steam and Wine layouts, and
+      also supports the Live EU and PTS servers. It requires filesystem access
+      to the Elder Scrolls Online add-on folders to install and update
+      add-ons.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">com.uritechlab.mmoam.desktop</launchable>
+
+  <categories>
+    <category>Utility</category>
+    <category>Game</category>
+  </categories>
+
+  <keywords>
+    <keyword>Elder Scrolls Online</keyword>
+    <keyword>ESO</keyword>
+    <keyword>addon</keyword>
+    <keyword>add-on</keyword>
+    <keyword>mmoui</keyword>
+  </keywords>
+
+  <url type="homepage">https://uritechlab.com</url>
+  <url type="bugtracker">https://uritechlab.com</url>
+  <url type="vcs-browser">https://uritechlab.com</url>
+
+  <developer id="com.uritechlab">
+    <name>UriX3</name>
+  </developer>
+
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-19">
+      <description>
+        <p>First release.</p>
+        <ul>
+          <li>Browse, search and multi-install from the public mmoui catalog.</li>
+          <li>Installed view with update detection and dependency-aware removal.</li>
+          <li>Dependency resolver with a confirm/decline dialog.</li>
+          <li>SavedVariables and add-on backups with restore and rollback.</li>
+          <li>Help view and customizable keybindings.</li>
+          <li>Optional PTS server support.</li>
+          <li>Native TTC price-table updater (work in progress).</li>
+          <li>Packaging for Arch, Debian/Ubuntu, Fedora/openSUSE and Flatpak.</li>
+        </ul>
+      </description>
+    </release>
+  </releases>
+
+  <content_rating type="oars-1.1"/>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/uritechlab/mmoam/main/docs/screenshots/browse.png</image>
+      <caption>Browse view with the mmoui add-on catalog</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/uritechlab/mmoam/main/docs/screenshots/installed.png</image>
+      <caption>Installed add-ons, with update detection</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/uritechlab/mmoam/main/docs/screenshots/backups.png</image>
+      <caption>Dated SavedVariables and add-on snapshots</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/uritechlab/mmoam/main/docs/screenshots/settings.png</image>
+      <caption>Detected locations and customizable key bindings</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/uritechlab/mmoam/main/docs/screenshots/help.png</image>
+      <caption>The keyboard shortcut table</caption>
+    </screenshot>
+  </screenshots>
+</component>

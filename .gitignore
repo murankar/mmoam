@@ -6,5 +6,6 @@
 /pkg/
 /src/build/
 /src/pkg/
+/build-flatpak/
 *.pkg.tar.zst
 *.pkg.tar.zst.sig

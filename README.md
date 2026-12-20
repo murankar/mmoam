@@ -53,7 +53,8 @@ v1 is ESO-only. A World of Warcraft profile is planned as the second game; see
 - The native TTC price-table updater — work in progress; its section is greyed
   out as **Coming soon** in the current UI (see [TTC](#ttc)).
 - Packaging for Arch (`.pkg.tar.zst`), Debian/Ubuntu (`.deb`) and
-  Fedora/openSUSE (`.rpm`), plus the documentation.
+  Fedora/openSUSE (`.rpm`), plus a Flatpak manifest that builds from this
+  checkout, plus the documentation.
 
 ## Features
 
@@ -234,7 +235,8 @@ outcome, including a kept library, is explained in the status line.
 
 The app is built and packaged from this checkout. There is no binary release
 and no AUR, Flathub or Nix package yet — pick the format that matches your
-distribution below.
+distribution below. The Flatpak manifest exists in the repository and builds,
+but it is not published to any remote.
 
 ### Arch / Omarchy
 
@@ -304,6 +306,51 @@ is not installed. **This format is untested here** — the machine the app was
 developed on is Arch-based and has no `rpmbuild`, so the `.rpm` has not been
 installed on a real Fedora or openSUSE system yet.
 
+### Flatpak
+
+**Buildable from this repository, not published yet.** There is no Flathub
+listing and no remote to install from — the manifest in
+[`packaging/flatpak/`](packaging/flatpak/) builds the app from this checkout,
+for the immutable systems the roadmap cares about (Bazzite, Silverblue,
+Kinoite, Aurora, Bluefin). It has been built and installed locally as
+`com.uritechlab.mmoam` 0.1.0.
+
+The app ID is **`com.uritechlab.mmoam`** and it uses the KDE runtime
+(`org.kde.Platform//6.11`), which already carries the Qt 6 stack the app
+needs. Building requires `flatpak-builder` and the runtime and SDK:
+
+```sh
+sudo pacman -S flatpak-builder                 # Arch; flatpak itself is required too
+flatpak install --user flathub \
+    org.kde.Platform//6.11 org.kde.Sdk//6.11
+
+flatpak-builder --install --user --force-clean \
+    build-flatpak packaging/flatpak/com.uritechlab.mmoam.json
+flatpak run com.uritechlab.mmoam
+```
+
+The `--user` install needs a **user-level** `flathub` remote; if your
+`flathub` remote is system-level only, add one:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/
+```
+
+`cmake` and `ninja` come from the SDK, so the build happens inside the
+Flatpak sandbox and needs no host build tools.
+
+The Flatpak gets filesystem access to your home directory, because the app
+detects Elder Scrolls Online through Steam's `libraryfolders.vdf` — Steam
+libraries are often on a different disk, which no fixed list of allowed paths
+could cover — and because the backup folder is a free-text field that defaults
+to your home directory. The app's own settings, catalog cache and TTC log
+stay inside the Flatpak's private `~/.var/app/com.uritechlab.mmoam` directory.
+
+Persistent TTC mode needs a systemd user unit on the host, because systemd
+does not read unit files from inside a Flatpak; see
+[`packaging/flatpak/README.md`](packaging/flatpak/README.md) for the exact
+unit and the full list of permissions and their reasons.
+
 ### Dependencies
 
 The package manager pulls the runtime dependencies in; you do not install them
@@ -318,14 +365,17 @@ by hand.
   `libarchive13`.
 - **Fedora / openSUSE** — the `.rpm` declares `Requires` on `qt6-qtbase`,
   `qt6-qtdeclarative`, `qt6-qtsvg`, `qt6-qtwayland` and `libarchive`.
+- **Flatpak** — nothing to install on the host beyond the runtime and SDK;
+  the app and its Qt 6 and libarchive dependencies come from
+  `org.kde.Platform//6.11`.
 
 These distro package names are best-effort per distribution and may need
 adjusting for your release.
 
 ### Not available yet
 
-Flatpak, AppImage and Nix packages are planned but do not exist yet — there is
-nothing to install from those channels at the moment. See
+AppImage and Nix packages are planned but do not exist yet — there is nothing
+to install from those channels at the moment. See
 [Roadmap](#roadmap) for the intended order.
 
 ## Development
@@ -438,13 +488,17 @@ backed up before the saved folders are copied back.
 - **Other distributions and package formats:** `.rpm` and `.deb` are done —
   CMake CPack builds both from the same install rules as the Arch recipe (see
   [Installation](#installation)); the dependency lists are
-  best-effort per distro. Next is Flatpak — the recommended path for Bazzite
-  and other immutable systems such as Silverblue, Kinoite, Aurora and
-  Bluefin — then optionally AppImage as a universal fallback, and Nix
-  packages. On immutable systems, persistent TTC mode would run a systemd user
-  unit from `~/.config/systemd/user` whose `ExecStart` is
-  `flatpak run --command=mmoam <app-id> --ttc-headless`, and the Flatpak
-  needs filesystem access to the ESO AddOns path.
+  best-effort per distro. The **Flatpak manifest is written** and lives in
+  [`packaging/flatpak/`](packaging/flatpak/) — it builds from this checkout
+  as `com.uritechlab.mmoam` on `org.kde.Platform//6.11`, and has been built
+  and installed locally as `com.uritechlab.mmoam` 0.1.0, but it is **not
+  published to Flathub or any remote**, so there is nothing to install yet.
+  Next is publishing it (and then optionally AppImage as a universal
+  fallback, and Nix packages). On immutable systems, persistent TTC mode
+  would run a systemd user unit from `~/.config/systemd/user` whose
+  `ExecStart` is
+  `flatpak run --command=mmoam com.uritechlab.mmoam --ttc-headless`; the
+  Flatpak needs filesystem access to the ESO AddOns path.
 - **Windows support:** the Qt 6/C++ core is portable, but path detection
   (Documents\Elder Scrolls Online\live\AddOns, OneDrive-redirected folders),
   the TTC background service (Scheduled Task instead of systemd), packaging
