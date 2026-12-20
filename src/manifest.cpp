@@ -179,6 +179,11 @@ Manifest parse(const QString &path, const QString &folder) {
         } else if (key.compare(QStringLiteral("DependsOn"), Qt::CaseInsensitive) == 0) {
             dependencyList(value, result.dependsOn);
             result.valid = true;
+        } else if (key.compare(QStringLiteral("PCDependsOn"), Qt::CaseInsensitive) == 0) {
+            // Newer ESO manifests split dependencies by platform; this app is
+            // PC-only, so PC entries behave like the legacy DependsOn list.
+            dependencyList(value, result.dependsOn);
+            result.valid = true;
         } else if (key.compare(QStringLiteral("OptionalDependsOn"), Qt::CaseInsensitive) == 0) {
             dependencyList(value, result.optionalDependsOn);
             result.valid = true;

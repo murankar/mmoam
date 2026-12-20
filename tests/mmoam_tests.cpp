@@ -7307,6 +7307,79 @@ end
         QCoreApplication::removeTranslator(&translator);
     }
 
+    void manifestParsesPCDependsOn() {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("PcAddon");
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(write(folder + "/PcAddon.txt",
+                      "## PCDependsOn: LibA>=2 LibB LibC\n"));
+
+        const Manifest parsed = manifest::parse(folder + "/PcAddon.txt", "PcAddon");
+        QVERIFY(parsed.valid);
+        QCOMPARE(parsed.dependsOn, (QStringList{QStringLiteral("LibA>=2"), QStringLiteral("LibB"),
+                                                QStringLiteral("LibC")}));
+    }
+
+    void manifestMergesPCDependsOnAndDependsOn() {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("Merged");
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(write(folder + "/Merged.txt",
+                      "## DependsOn: LibA>=2 LibB\n"
+                      "## PCDependsOn: LibB LibA>=2 LibC\n"));
+
+        const Manifest parsed = manifest::parse(folder + "/Merged.txt", "Merged");
+        QVERIFY(parsed.valid);
+        QCOMPARE(parsed.dependsOn.size(), 3);
+        QVERIFY(parsed.dependsOn.contains(QStringLiteral("LibA>=2")));
+        QVERIFY(parsed.dependsOn.contains(QStringLiteral("LibB")));
+        QVERIFY(parsed.dependsOn.contains(QStringLiteral("LibC")));
+    }
+
+    void manifestIgnoresConsoleDependsOn() {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("ConsoleAddon");
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(write(folder + "/ConsoleAddon.txt",
+                      "## Title: ConsoleAddon\n"
+                      "## ConsoleDependsOn: ConsoleOnlyLib\n"));
+
+        const Manifest parsed = manifest::parse(folder + "/ConsoleAddon.txt", "ConsoleAddon");
+        QVERIFY(parsed.valid);
+        QVERIFY(!parsed.dependsOn.contains(QStringLiteral("ConsoleOnlyLib")));
+        QVERIFY(parsed.dependsOn.isEmpty());
+    }
+
+    void installedBadgeSeesPCDependsOn() {
+        QTemporaryDir dir;
+        const QString addon = dir.filePath("AddOns"), cache = dir.filePath("cache");
+        QVERIFY(QDir().mkpath(addon));
+        writeIndexArray(cache, QJsonArray{catalogEntry("1", "PcAddon", "PcAddon", "1.0"),
+                                          catalogEntry("11", "LibMissing", "LibMissing", "1.0")});
+        QVERIFY(writeAddonManifest(addon, "PcAddon", "PcAddon", "1.0",
+                                   "## PCDependsOn: LibMissing>=1\n"));
+
+        AddonIndex index(cache, "http://127.0.0.1:1");
+        Installer installer(&index, dir.filePath("installer"));
+        installer.setAddonDir(addon);
+        installer.setBackupDir(dir.filePath("backups"));
+        InstalledModel installed(&index, &installer);
+        installed.setBackupDir(dir.filePath("backups"));
+        installed.setAddonDir(addon);
+
+        const QVariantMap before = installedRow(installed, "1");
+        QVERIFY(!before.isEmpty());
+        QVERIFY(before.value("missingDependencies").toStringList().contains(QStringLiteral("LibMissing")));
+        QVERIFY(installed.missingDependenciesCount() >= 1);
+
+        QVERIFY(writeAddonManifest(addon, "LibMissing", "LibMissing", "1.0"));
+        installed.refresh();
+        const QVariantMap after = installedRow(installed, "1");
+        QVERIFY(!after.isEmpty());
+        QVERIFY(after.value("missingDependencies").toStringList().isEmpty());
+        QCOMPARE(installed.missingDependenciesCount(), 0);
+    }
+
 };
 
 
