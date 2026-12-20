@@ -27,11 +27,13 @@ ColumnLayout {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.margins: 10
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
                 spacing: 8
 
                 Label {
                     Layout.fillWidth: true
+                    Layout.fillHeight: true
                     text: root.title
                     font.bold: true
                     color: theme.foreground
@@ -39,6 +41,7 @@ ColumnLayout {
                     verticalAlignment: Text.AlignVCenter
                 }
                 Label {
+                    Layout.fillHeight: true
                     text: root.collapsed ? "▸" : "▾"
                     color: theme.accent
                     verticalAlignment: Text.AlignVCenter

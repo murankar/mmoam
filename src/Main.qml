@@ -662,6 +662,7 @@ ApplicationWindow {
                                     id: addonField
                                     objectName: "addonField"
                                     Layout.fillWidth: true
+                                    Layout.topMargin: 5
                                     placeholderText: qsTr("ESO add-on folder")
                                     text: backend.addonDir
                                     selectByMouse: true
