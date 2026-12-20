@@ -243,6 +243,7 @@ ApplicationWindow {
                         delegate: Button {
                             id: sectionButton
                             required property var modelData
+                            readonly property bool comingSoon: modelData.index === 6
                             Layout.fillWidth: true
                             flat: true
                             checked: win.sidebarIndex === modelData.index
@@ -252,11 +253,26 @@ ApplicationWindow {
                                 win.sidebarIndex = modelData.index
                                 win.openSection(modelData.index)
                             }
-                            contentItem: Label {
-                                text: sectionButton.modelData.name
-                                color: sectionButton.checked ? theme.accent : theme.foreground
-                                elide: Text.ElideRight
-                                verticalAlignment: Text.AlignVCenter
+                            contentItem: ColumnLayout {
+                                spacing: 0
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: sectionButton.modelData.name
+                                    color: sectionButton.comingSoon
+                                           ? (theme.colors.muted || theme.foreground)
+                                           : (sectionButton.checked ? theme.accent : theme.foreground)
+                                    elide: Text.ElideRight
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                Label {
+                                    objectName: sectionButton.comingSoon ? "ttcComingSoonSidebarHint" : ""
+                                    Layout.fillWidth: true
+                                    visible: sectionButton.comingSoon
+                                    text: qsTr("Coming soon")
+                                    color: theme.colors.muted || theme.foreground
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
                             }
                         }
                     }

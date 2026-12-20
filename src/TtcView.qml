@@ -65,6 +65,8 @@ Item {
         anchors.margins: 24
         spacing: 10
         clip: true
+        enabled: false
+        opacity: 0.5
 
         Label {
             Layout.fillWidth: true
@@ -610,6 +612,61 @@ Item {
                     selectionColor: theme.accent
                     selectedTextColor: theme.accentForeground
                     width: logScroll.availableWidth
+                }
+            }
+        }
+    }
+
+    // Production UI: the TTC view is greyed out as "Coming soon", but the
+    // backend stays. A running background service can always be stopped.
+    Rectangle {
+        id: comingSoonCard
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 48, 460)
+        height: comingSoonColumn.implicitHeight + 32
+        color: theme.background
+        border.color: theme.colors.selection || theme.background
+        radius: Math.min(8, theme.radius)
+        z: 10
+
+        ColumnLayout {
+            id: comingSoonColumn
+            anchors.fill: parent
+            anchors.margins: 16
+            spacing: 8
+
+            Label {
+                objectName: "ttcComingSoonNotice"
+                Layout.fillWidth: true
+                text: qsTr("TTC is coming soon.")
+                font.pixelSize: 20
+                font.bold: true
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+            }
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("The price and trader searches are still being verified.")
+                color: theme.colors.muted || theme.foreground
+                font.pixelSize: 13
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+            }
+            Loader {
+                id: stopServiceLoader
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: active ? 4 : 0
+                active: ttcView.ttc !== null && ttcView.ttc.serviceState === "running"
+                visible: active
+                sourceComponent: Button {
+                    objectName: "ttcStopServiceButton"
+                    text: qsTr("Stop background service")
+                    focusPolicy: Qt.NoFocus
+                    Material.roundedScale: theme.radius
+                    onClicked: {
+                        if (ttcView.ttc)
+                            ttcView.ttc.disableService()
+                    }
                 }
             }
         }

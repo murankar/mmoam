@@ -347,5 +347,9 @@
   "The data script was not found.": "Data-scriptet blev ikke fundet.",
   "Could not back up the add-on before running the script; nothing was run.": "Kunne ikke sikkerhedskopiere tilføjelsen, før scriptet blev kørt; intet blev kørt.",
   "Could not start the script.": "Kunne ikke starte scriptet.",
-  "Cancelled.": "Annulleret."
+  "Cancelled.": "Annulleret.",
+  "Coming soon": "Kommer snart",
+  "TTC is coming soon.": "TTC kommer snart.",
+  "The price and trader searches are still being verified.": "Pris- og købmandssøgningen er stadig ved at blive verificeret.",
+  "Stop background service": "Stop baggrundstjenesten"
 }

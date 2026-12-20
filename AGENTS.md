@@ -175,7 +175,10 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   `pts/AddOns` and `pts/SavedVariables` are managed like `live`/`liveeu`, and
   backup/restore follow the configured AddOns folder.
 - **TTC updater** (`ttcmanager`, sidebar section 6, shortcut `7`) — **work in
-  progress / not ready, needs work**: the only native part is the price-table
+  progress / not ready, needs work**: in the production UI the section is
+  greyed out as "Coming soon" with its controls disabled (only a running
+  background service's Stop button stays usable), while the backend remains in
+  the project. The only native part is the price-table
   download, not verified end to end; the endpoint rate-limited us (HTTP 429)
   and must be re-verified after 2026-12-20. Uploads are out of scope (TTC web
   upload posts to `/api/PC/Trade/PostAutoRecordedEntry` etc., gated by Google

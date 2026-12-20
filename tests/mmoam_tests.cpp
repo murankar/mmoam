@@ -718,6 +718,83 @@ private:
     QString m_error;
 };
 
+// Injected as ttcManager to exercise the running-service Stop safety button
+// in the greyed-out TTC view.
+class FakeTtcManager : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY modeChanged)
+    Q_PROPERTY(int intervalSeconds READ intervalSeconds WRITE setIntervalSeconds NOTIFY intervalSecondsChanged)
+    Q_PROPERTY(int autoOffHours READ autoOffHours WRITE setAutoOffHours NOTIFY autoOffHoursChanged)
+    Q_PROPERTY(QString region READ region WRITE setRegion NOTIFY regionChanged)
+    Q_PROPERTY(QString serviceState READ serviceState NOTIFY serviceStateChanged)
+    Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusMessageChanged)
+    Q_PROPERTY(QString logText READ logText NOTIFY logTextChanged)
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+
+public:
+    QString mode() const { return m_mode; }
+    void setMode(const QString &mode) {
+        if (m_mode == mode)
+            return;
+        m_mode = mode;
+        emit modeChanged();
+    }
+    int intervalSeconds() const { return m_intervalSeconds; }
+    void setIntervalSeconds(int seconds) {
+        if (m_intervalSeconds == seconds)
+            return;
+        m_intervalSeconds = seconds;
+        emit intervalSecondsChanged();
+    }
+    int autoOffHours() const { return m_autoOffHours; }
+    void setAutoOffHours(int hours) {
+        if (m_autoOffHours == hours)
+            return;
+        m_autoOffHours = hours;
+        emit autoOffHoursChanged();
+    }
+    QString region() const { return m_region; }
+    void setRegion(const QString &region) {
+        if (m_region == region)
+            return;
+        m_region = region;
+        emit regionChanged();
+    }
+    QString serviceState() const { return m_serviceState; }
+    QString statusMessage() const { return m_statusMessage; }
+    QString logText() const { return m_logText; }
+    bool busy() const { return m_busy; }
+
+    Q_INVOKABLE bool runOnce() { return false; }
+    Q_INVOKABLE void disableService() {
+        ++disableCount;
+        m_serviceState = QStringLiteral("off");
+        emit serviceStateChanged();
+    }
+
+    int disableCount = 0;
+
+signals:
+    void modeChanged();
+    void intervalSecondsChanged();
+    void autoOffHoursChanged();
+    void regionChanged();
+    void serviceStateChanged();
+    void statusMessageChanged();
+    void logTextChanged();
+    void busyChanged();
+
+private:
+    QString m_mode = QStringLiteral("off");
+    int m_intervalSeconds = 21600;
+    int m_autoOffHours = 6;
+    QString m_region = QStringLiteral("na");
+    QString m_serviceState = QStringLiteral("running");
+    QString m_statusMessage;
+    QString m_logText;
+    bool m_busy = false;
+};
+
 class MMOAddonManagerTests : public QObject {
     Q_OBJECT
 
@@ -4472,11 +4549,8 @@ private slots:
 
         auto *spin = item(window->contentItem(), "ttcIntervalSpin");
         QVERIFY(spin);
-        spin->forceActiveFocus();
-        QVERIFY(spin->property("activeFocus").toBool());
-        QTest::keyClick(window, '2');
-        QCOMPARE(window->property("section").toInt(), 6);
-        QVERIFY(spin->property("activeFocus").toBool());
+        QVERIFY(!spin->property("enabled").toBool());
+        QVERIFY(!spin->property("activeFocus").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
@@ -4579,13 +4653,12 @@ private slots:
 
         auto *mode = item(window->contentItem(), "ttcModeCombo");
         QVERIFY(mode);
+        QVERIFY(!mode->property("enabled").toBool());
         QCOMPARE(mode->property("currentIndex").toInt(), 0);
         QCOMPARE(ttc.mode(), QString("off"));
-        mode->setProperty("currentIndex", 1);
-        QVERIFY(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 1)));
+        ttc.setMode("whileOpen");
         QTRY_COMPARE(ttc.mode(), QString("whileOpen"));
-        QTest::qWait(50);
-        QCOMPARE(mode->property("currentIndex").toInt(), 1);
+        QTRY_COMPARE(mode->property("currentIndex").toInt(), 1);
         ttc.setMode("off");
         QTRY_COMPARE(mode->property("currentIndex").toInt(), 0);
 
@@ -4635,8 +4708,8 @@ private slots:
 
         auto *update = item(window->contentItem(), "ttcUpdateButton");
         QVERIFY(update);
-        QVERIFY(update->property("enabled").toBool());
-        QVERIFY(QMetaObject::invokeMethod(update, "clicked"));
+        QVERIFY(!update->property("enabled").toBool());
+        QVERIFY(!ttc.runOnce());
         QTRY_VERIFY(!ttc.busy());
         QVERIFY(!ttc.statusMessage().isEmpty());
         QVERIFY(!ttc.logText().isEmpty());
@@ -4751,8 +4824,8 @@ private slots:
 
         auto *mode = item(window->contentItem(), "ttcModeCombo");
         QVERIFY(mode);
-        mode->setProperty("currentIndex", 2);
-        QVERIFY(QMetaObject::invokeMethod(mode, "activated", Q_ARG(int, 2)));
+        QVERIFY(!mode->property("enabled").toBool());
+        ttc.setMode("persistent");
         QTRY_COMPARE(ttc.mode(), QString("persistent"));
         const QStringList enableArgs{"systemctl", "--user", "enable", "--now", "mmoam-ttc.service"};
         QVERIFY(!calls.isEmpty());
@@ -5591,18 +5664,13 @@ end
 
         auto *field = item(window->contentItem(), "ttcPriceSearch");
         QVERIFY(field);
+        QVERIFY(!field->property("enabled").toBool());
         QVERIFY(item(window->contentItem(), "ttcPriceStatus"));
         QVERIFY(item(window->contentItem(), "ttcPriceUpdated"));
         auto *resultsView = item(window->contentItem(), "ttcPriceResults");
         QVERIFY(resultsView);
 
-        field->forceActiveFocus();
-        QVERIFY(field->property("activeFocus").toBool());
-        QTest::keyClick(window, '2');
-        QCOMPARE(window->property("section").toInt(), 6);
-        field->setProperty("text", QString());
-        for (const char ch : QByteArray("test"))
-            QTest::keyClick(window, ch);
+        field->setProperty("text", "test");
         QCOMPARE(field->property("text").toString(), QString("test"));
         QCOMPARE(window->property("section").toInt(), 6);
         QTRY_COMPARE(priceSearch.results().size(), qsizetype(4));
@@ -5929,17 +5997,14 @@ end
 
         auto *tabs = item(window->contentItem(), "ttcTabs");
         QVERIFY(tabs);
+        QVERIFY(!tabs->property("enabled").toBool());
         tabs->setProperty("currentIndex", 1);
         auto *field = item(window->contentItem(), "ttcTraderSearch");
         QVERIFY(field);
-        field->forceActiveFocus();
-        QVERIFY(field->property("activeFocus").toBool());
-        QTest::keyClick(window, '2');
+        QVERIFY(!field->property("enabled").toBool());
+        field->setProperty("text", "2t");
+        QCOMPARE(field->property("text").toString(), QString("2t"));
         QCOMPARE(window->property("section").toInt(), 6);
-        QVERIFY(field->property("activeFocus").toBool());
-        QTest::keyClick(window, 't');
-        QCOMPARE(window->property("section").toInt(), 6);
-        QVERIFY(field->property("text").toString().contains("2"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
@@ -6012,7 +6077,7 @@ end
         QCoreApplication::removeTranslator(&translator);
     }
 
-    void ttcViewEsoHubButtonExistsAndEnabled() {
+    void ttcViewEsoHubButtonExistsAndDisabled() {
         QTemporaryDir dir;
         Translator translator(dir.filePath("language"));
         QCoreApplication::installTranslator(&translator);
@@ -6056,11 +6121,121 @@ end
         tabs->setProperty("currentIndex", 1);
         auto *button = item(window->contentItem(), "ttcEsoHubButton");
         QVERIFY(button);
-        QVERIFY(button->property("enabled").toBool());
+        QVERIFY(!button->property("enabled").toBool());
         QVERIFY(button->property("text").toString().contains("ESO-Hub"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+    }
+
+    void ttcViewShowsComingSoonAndStopSafetyValve() {
+        {
+            QTemporaryDir dir;
+            Translator translator(dir.filePath("language"));
+            QCoreApplication::installTranslator(&translator);
+            Theme theme(dir.path());
+            Backend backend(dir.filePath("config"), dir.filePath("home"));
+            FakePicker picker;
+            backend.setFilePicker(&picker);
+            KeyBindings keys(dir.filePath("config"));
+            AddonIndex index(dir.filePath("cache"));
+            AddonDetails details(&index, &translator);
+            Installer installer(&index, dir.filePath("installer"));
+            InstalledModel installed(&index, &installer);
+            BackupManager backupMgr(&index);
+            TtcManager ttc(dir.filePath("config"), dir.filePath("state"));
+
+            QQmlApplicationEngine engine;
+            QStringList warnings;
+            connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+                for (const auto &error : errors)
+                    warnings << error.toString();
+            });
+            engine.rootContext()->setContextProperty("translator", &translator);
+            engine.rootContext()->setContextProperty("theme", &theme);
+            engine.rootContext()->setContextProperty("backend", &backend);
+            engine.rootContext()->setContextProperty("keyBindings", &keys);
+            engine.rootContext()->setContextProperty("addonIndex", &index);
+            engine.rootContext()->setContextProperty("addonDetails", &details);
+            engine.rootContext()->setContextProperty("installer", &installer);
+            engine.rootContext()->setContextProperty("installedModel", &installed);
+            engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+            engine.rootContext()->setContextProperty("ttcManager", &ttc);
+            engine.load(QUrl("qrc:/Main.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            QVERIFY(window);
+            QVERIFY(QTest::qWaitForWindowExposed(window));
+
+            auto *hint = item(window->contentItem(), "ttcComingSoonSidebarHint");
+            QVERIFY(hint);
+            QVERIFY(hint->isVisible());
+            QCOMPARE(hint->property("text").toString(), QString("Coming soon"));
+
+            QQmlProperty::write(window, "section", 6);
+            QCOMPARE(window->property("section").toInt(), 6);
+            auto *notice = item(window->contentItem(), "ttcComingSoonNotice");
+            QVERIFY(notice);
+            QVERIFY(notice->isVisible());
+            QCOMPARE(notice->property("text").toString(), QString("TTC is coming soon."));
+            auto *update = item(window->contentItem(), "ttcUpdateButton");
+            QVERIFY(update);
+            QVERIFY(!update->property("enabled").toBool());
+            QVERIFY(!item(window->contentItem(), "ttcStopServiceButton"));
+
+            QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+            QCoreApplication::removeTranslator(&translator);
+        }
+        {
+            QTemporaryDir dir;
+            Translator translator(dir.filePath("language"));
+            QCoreApplication::installTranslator(&translator);
+            Theme theme(dir.path());
+            Backend backend(dir.filePath("config"), dir.filePath("home"));
+            FakePicker picker;
+            backend.setFilePicker(&picker);
+            KeyBindings keys(dir.filePath("config"));
+            AddonIndex index(dir.filePath("cache"));
+            AddonDetails details(&index, &translator);
+            Installer installer(&index, dir.filePath("installer"));
+            InstalledModel installed(&index, &installer);
+            BackupManager backupMgr(&index);
+            FakeTtcManager fakeTtc;
+
+            QQmlApplicationEngine engine;
+            QStringList warnings;
+            connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+                for (const auto &error : errors)
+                    warnings << error.toString();
+            });
+            engine.rootContext()->setContextProperty("translator", &translator);
+            engine.rootContext()->setContextProperty("theme", &theme);
+            engine.rootContext()->setContextProperty("backend", &backend);
+            engine.rootContext()->setContextProperty("keyBindings", &keys);
+            engine.rootContext()->setContextProperty("addonIndex", &index);
+            engine.rootContext()->setContextProperty("addonDetails", &details);
+            engine.rootContext()->setContextProperty("installer", &installer);
+            engine.rootContext()->setContextProperty("installedModel", &installed);
+            engine.rootContext()->setContextProperty("backupManager", &backupMgr);
+            engine.rootContext()->setContextProperty("ttcManager", &fakeTtc);
+            engine.load(QUrl("qrc:/Main.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            QVERIFY(window);
+            QVERIFY(QTest::qWaitForWindowExposed(window));
+            QQmlProperty::write(window, "section", 6);
+            QCOMPARE(window->property("section").toInt(), 6);
+
+            auto *stop = item(window->contentItem(), "ttcStopServiceButton");
+            QVERIFY(stop);
+            QVERIFY(stop->property("enabled").toBool());
+            QCOMPARE(stop->property("text").toString(), QString("Stop background service"));
+            QVERIFY(QMetaObject::invokeMethod(stop, "clicked"));
+            QCOMPARE(fakeTtc.disableCount, 1);
+
+            QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+            QCoreApplication::removeTranslator(&translator);
+        }
     }
 
     void ttcViewControlsFitWindowWidth() {
