@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+
+# Builds the Debian and RPM packages with CPack. The install() rules in
+# CMakeLists.txt are the only file layout definition; this just repackages
+# them. Artifacts land in build/packages/ (gitignored with build/).
+root="$(cd "$(dirname "$0")/.." && pwd)"
+build="$root/build"
+
+cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release >/dev/null
+cmake --build "$build" -j"$(nproc)"
+
+# CPackRPM needs rpmbuild to write the package; without it the generator
+# fails outright, so skip it. CPackDeb builds the .deb with ar/tar alone and
+# only needs dpkg for optional shlib dependency resolution, so it runs
+# regardless.
+for gen in DEB RPM; do
+  if [ "$gen" = RPM ] && ! command -v rpmbuild >/dev/null 2>&1; then
+    echo "skipping RPM: rpmbuild not installed"
+    continue
+  fi
+  echo "==> cpack -G $gen"
+  cpack --config "$build/CPackConfig.cmake" -G "$gen" -B "$build/packages"
+done
+
+ls -1 "$build/packages" 2>/dev/null || true

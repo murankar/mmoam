@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(mmoam LANGUAGES CXX)
+project(mmoam VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,3 +39,103 @@ install(FILES share/mmoam.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applicati
 install(FILES share/mmoam.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/mmoam)
 install(FILES share/mmoam-ttc.service DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)
+
+# --- Packaging (CPack) -----------------------------------------------------
+# The install() rules above are the single source of truth for the file
+# layout; every generator below just repackages them. The Arch PKGBUILD stays
+# the primary recipe — this adds .deb and .rpm for Debian/Ubuntu and
+# Fedora/openSUSE.
+#
+# NOTE: include(CPack) must come *after* every CPACK_* variable below —
+# the module encodes the variables that exist at include time into
+# CPackConfig.cmake, so anything set afterwards would be ignored.
+
+set(CPACK_PACKAGE_NAME "mmoam")
+set(CPACK_PACKAGE_VENDOR "UriX3")
+set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+set(CPACK_PACKAGE_CONTACT "UriX3 <uri@uritechlab.com>")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+    "Manage Elder Scrolls Online add-ons: browse, install, update, remove and back up settings")
+set(CPACK_PACKAGE_DESCRIPTION
+    "MMO Addon Manager (mmoam) is a small, keyboard-first Elder Scrolls Online\n"
+    "add-on manager: browse the mmoui catalog, install add-ons, resolve their\n"
+    "dependencies, update or remove them with backups, and snapshot\n"
+    "SavedVariables. Built with Qt 6 Quick.")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "MMO Addon Manager")
+set(CPACK_PACKAGE_CHECKSUM "SHA256")
+set(CPACK_STRIP_FILES ON)
+set(CPACK_VERBATIM_VARIABLES ON)
+set(CPACK_SET_DESTDIR ON)
+# Packages install under /usr, never /usr/local.
+set(CPACK_INSTALL_PREFIX "/usr")
+
+# Debian/Ubuntu. The dependency names mirror the Arch PKGBUILD's
+# qt6-base/qt6-declarative/qt6-svg/qt6-wayland/libarchive, renamed to the
+# Debian equivalents; they are best-effort per distro and may need adjusting.
+set(CPACK_GENERATOR "DEB")
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${CPACK_PACKAGE_CONTACT}")
+set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
+set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://uritechlab.com")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS
+    "libqt6core6t64 | libqt6core6, libqt6gui6, libqt6network6, libqt6qml6, libqt6quick6, libqt6quickcontrols2-6, libqt6dbus6, libqt6svg6, libqt6wayland6, libarchive13")
+# The long description; CPackDeb prepends the summary line itself.
+set(CPACK_DEBIAN_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
+# Debian file name convention: name_version_arch.deb
+set(CPACK_DEBIAN_FILE_NAME "DEB-DEFAULT")
+# dpkg-shlibdeps needs dpkg tooling; skip it when dpkg-deb is missing so
+# cpack still produces a package on a non-Debian build host.
+find_program(CPACK_DPKG_DEB_EXECUTABLE dpkg-deb)
+if(CPACK_DPKG_DEB_EXECUTABLE)
+  set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+else()
+  set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
+endif()
+
+# Fedora/openSUSE. Best-effort dependency names, mirroring the PKGBUILD.
+set(CPACK_RPM_PACKAGE_NAME "mmoam")
+set(CPACK_RPM_PACKAGE_VENDOR "UriX3")
+set(CPACK_RPM_PACKAGE_GROUP "Applications/Utilities")
+set(CPACK_RPM_PACKAGE_LICENSE "Apache-2.0")
+set(CPACK_RPM_PACKAGE_SUMMARY "${CPACK_PACKAGE_DESCRIPTION_SUMMARY}")
+set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
+set(CPACK_RPM_PACKAGE_URL "https://uritechlab.com")
+set(CPACK_RPM_PACKAGE_CONTACT "${CPACK_PACKAGE_CONTACT}")
+set(CPACK_RPM_PACKAGE_REQUIRES
+    "qt6-qtbase, qt6-qtdeclarative, qt6-qtsvg, qt6-qtwayland, libarchive")
+# The PKGBUILD's pkgrel=1 equivalent, and the conventional rpm file name
+# name-version-release.arch.rpm.
+set(CPACK_RPM_PACKAGE_RELEASE "1")
+set(CPACK_RPM_PACKAGE_AUTOREQPROV ON)
+
+# Install prefix for the RPM is /usr as well; CPACK_SET_DESTDIR keeps the
+# staging tree separate from the host.
+# Map the build host to the deb and rpm architecture names; both need an
+# explicit value, because CPackDeb falls back to i386 when dpkg is absent.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  set(mmoam_deb_arch "amd64")
+  set(mmoam_rpm_arch "x86_64")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+  set(mmoam_deb_arch "arm64")
+  set(mmoam_rpm_arch "aarch64")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(i[3-6]86)$")
+  set(mmoam_deb_arch "i386")
+  set(mmoam_rpm_arch "i386")
+else()
+  set(mmoam_deb_arch "all")
+  set(mmoam_rpm_arch "noarch")
+endif()
+set(CPACK_DEBIAN_PACKAGE_ARCHITECTURE "${mmoam_deb_arch}")
+set(CPACK_RPM_PACKAGE_ARCHITECTURE "${mmoam_rpm_arch}")
+# Conventional rpm file name: name-version-release.arch.rpm
+set(CPACK_RPM_FILE_NAME
+    "mmoam-${PROJECT_VERSION}-${CPACK_RPM_PACKAGE_RELEASE}.${CPACK_RPM_PACKAGE_ARCHITECTURE}.rpm")
+
+# The default generator for `cpack` with no -G argument.
+set(CPACK_GENERATOR "DEB;RPM")
+set(CPACK_SOURCE_GENERATOR "TGZ")
+set(CPACK_SOURCE_IGNORE_FILES "/build/" "/\\\\.makepkg/" "/\\\\.git/" "\\\\.pkg\\\\.tar\\\\.zst$" "\\\\.png$")
+
+# Must be last: the module snapshots every CPACK_* variable set above.
+include(CPack)
