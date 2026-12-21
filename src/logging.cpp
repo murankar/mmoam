@@ -8,6 +8,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QOperatingSystemVersion>
+#include <QStandardPaths>
 #include <QSysInfo>
 
 #include <cstdio>
@@ -104,6 +105,13 @@ QString logDir() {
     const QString dir = logDirUnlocked();
     locker.unlock();
     return dir;
+}
+
+QString cacheDir() {
+    const QString fromEnv = qEnvironmentVariable("MMOAM_CACHE_DIR");
+    if (!fromEnv.isEmpty())
+        return QDir::cleanPath(fromEnv);
+    return QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
 }
 
 QString logFilePath() {

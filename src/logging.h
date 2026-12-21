@@ -36,6 +36,21 @@ QString stateDir();
 // separate name so callers that mean "the log directory" read clearly.
 QString logDir();
 
+// Where the app keeps its cache (the catalog index, the categories, the
+// per-add-on details and the downloaded zips).
+//
+// Resolution order:
+//   1. $MMOAM_CACHE_DIR, when set.
+//   2. QStandardPaths::CacheLocation, which is
+//      ~/.cache/mmoam on Linux/macOS and %LOCALAPPDATA%/mmoam/cache on
+//      Windows.
+//
+// The env override exists for the Windows portable build: Qt resolves
+// CacheLocation from the LocalAppData known folder on Windows and never
+// looks at XDG_CACHE_HOME there, so without an override the portable app
+// would still write its cache into the user's profile.
+QString cacheDir();
+
 // The main log file: <logDir()>/mmoam.log
 QString logFilePath();
 

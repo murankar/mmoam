@@ -21,7 +21,6 @@
 #include <QFileInfo>
 #include <QPointer>
 #include <QSaveFile>
-#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
 #include <QtConcurrent>
@@ -163,9 +162,7 @@ Installer::Installer(AddonIndex *index, const QString &cacheDir, QObject *parent
     : QObject(parent),
       m_index(index),
       m_resolver(index, this),
-      m_cacheDir(QDir::cleanPath(cacheDir.isEmpty()
-                                     ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
-                                     : cacheDir)),
+      m_cacheDir(QDir::cleanPath(cacheDir.isEmpty() ? logging::cacheDir() : cacheDir)),
       m_watcher(new QFutureWatcher<void>(this)) {
     connect(m_watcher, &QFutureWatcherBase::finished, this, &Installer::extractionFinished);
 }

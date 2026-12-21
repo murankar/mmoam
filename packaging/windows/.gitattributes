@@ -1,0 +1,6 @@
+# The launcher is a Windows batch file: cmd.exe is only reliable with CRLF
+# line endings, so pin it regardless of the checkout's core.autocrlf.
+mmoam.cmd text eol=crlf
+
+# The packaging script is read by PowerShell, which handles both endings.
+package-windows.ps1 text eol=lf

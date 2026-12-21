@@ -12,7 +12,6 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QSaveFile>
-#include <QStandardPaths>
 
 namespace {
 
@@ -69,9 +68,7 @@ QVariantMap normalizeDetails(const QVariantMap &raw) {
 
 AddonIndex::AddonIndex(const QString &cacheDir, const QString &baseUrl, QObject *parent)
     : QObject(parent),
-      m_cacheDir(QDir::cleanPath(cacheDir.isEmpty()
-                                     ? QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
-                                     : cacheDir)),
+      m_cacheDir(QDir::cleanPath(cacheDir.isEmpty() ? logging::cacheDir() : cacheDir)),
       m_baseUrl(qEnvironmentVariable("MMOAM_API_BASE").isEmpty()
                     ? (baseUrl.isEmpty() ? QStringLiteral("https://api.mmoui.com/v3/game/ESO") : baseUrl)
                     : qEnvironmentVariable("MMOAM_API_BASE")),
