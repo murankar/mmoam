@@ -206,9 +206,10 @@ add-on source files, `Client/` or SavedVariables. The bottom of the view shows
 the service state, status message and a read-only log pane.
 
 Persistent mode uses the systemd user service `mmoam-ttc.service`
-(`share/mmoam-ttc.service`, installed to
-`${CMAKE_INSTALL_LIBDIR}/systemd/user`) running `mmoam --ttc-headless` without
-a window or display. The on/off control uses `systemctl --user` (no sudo).
+(`share/mmoam-ttc.service`, installed to `lib/systemd/user` under the
+install prefix, i.e. `/usr/lib/systemd/user`) running `mmoam --ttc-headless`
+without a window or display. The on/off control uses `systemctl --user` (no
+sudo).
 On Windows there is no systemd, so the same job is done by a **Scheduled
 Task** created with `schtasks.exe`: one per-user task that runs
 `"<path to mmoam.exe>" --ttc-headless` at logon, is started on demand when
@@ -311,9 +312,10 @@ sudo dnf install ./build/packages/mmoam-0.1.0-1.x86_64.rpm
 
 `cpack -G RPM` can also be run directly from the build directory. Building the
 `.rpm` needs `rpmbuild`; `bin/package` skips the RPM generator when `rpmbuild`
-is not installed. **This format is untested here** — the machine the app was
-developed on is Arch-based and has no `rpmbuild`, so the `.rpm` has not been
-installed on a real Fedora or openSUSE system yet.
+is not installed. The `.rpm` was test-installed on Fedora 45: the package
+installs with `dnf`, the binary reports `mmoam 0.1.0`, and the TTC user unit
+lands in `/usr/lib/systemd/user/mmoam-ttc.service`, where
+`systemctl --user cat mmoam-ttc.service` finds it.
 
 ### Flatpak
 
@@ -463,8 +465,11 @@ Dependencies: Qt 6 (Core, Network, Concurrent, Qml, Quick, QuickControls2,
 DBus, Svg, Wayland), libarchive and CMake, plus a C++ compiler and make from
 `base-devel`. The offscreen tests need a real font, listed as `noto-fonts` in
 `checkdepends`. CMake also installs the TTC persistent-mode user unit
-(`share/mmoam-ttc.service`) into `${CMAKE_INSTALL_LIBDIR}/systemd/user`; it is
-enabled per user with `systemctl --user`, no sudo.
+(`share/mmoam-ttc.service`) into `lib/systemd/user` under the install
+prefix (`/usr/lib/systemd/user`); it is enabled per user with
+`systemctl --user`, no sudo. The unit directory does not follow
+`CMAKE_INSTALL_LIBDIR`: on Fedora that is `lib64`, and systemd's user
+instance never looks in `/usr/lib64/systemd/user`.
 
 ## Files and settings
 

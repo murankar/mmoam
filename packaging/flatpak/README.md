@@ -77,8 +77,8 @@ the desktop file (`Name`, `Comment`, the Danish translations,
 `StartupWMClass=mmoam`) is kept as it is.
 
 The `cleanup` list removes `/lib/systemd` — the CMake rules install the TTC
-persistent-mode unit into `${CMAKE_INSTALL_LIBDIR}/systemd/user`, which
-becomes `/app/lib/systemd/user`, where systemd will never look (see
+persistent-mode unit into `lib/systemd/user`, which becomes
+`/app/lib/systemd/user`, where systemd will never look (see
 [Persistent TTC mode](#persistent-ttc-mode)).
 
 ## Build

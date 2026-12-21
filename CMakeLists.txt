@@ -65,7 +65,42 @@ install(TARGETS mmoam RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES share/mmoam.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES share/mmoam.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/mmoam)
-install(FILES share/mmoam-ttc.service DESTINATION ${CMAKE_INSTALL_LIBDIR}/systemd/user)
+
+# The TTC user unit must land in the directory systemd's *user* instance
+# actually searches: /usr/lib/systemd/user. It must not follow
+# CMAKE_INSTALL_LIBDIR, because on Fedora that is "lib64" and the unit would
+# end up in /usr/lib64/systemd/user, where systemd never looks.
+#
+# systemd's own answer is pkg-config's "systemduserunitdir" (always
+# /usr/lib/systemd/user, on every distro that ships a systemd.pc). Where
+# systemd ships no .pc file (Debian does not), fall back to the same path
+# relative to the install prefix.
+#
+# The result is kept *relative* to the install prefix, so the CPack
+# generators can stage it under their own DESTDIR.
+set(mmoam_systemd_user_unit_dir "lib/systemd/user")
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+  pkg_check_modules(SYSTEMD QUIET systemd)
+  if(SYSTEMD_FOUND)
+    pkg_get_variable(mmoam_systemd_user_unit_dir systemd systemduserunitdir)
+  endif()
+endif()
+if(mmoam_systemd_user_unit_dir)
+  # Strip any absolute prefix (/usr, /usr/local, ...) and any lib64
+  # component, leaving "lib/systemd/user".
+  string(REGEX REPLACE "^.*/lib(64)?/" "lib/" mmoam_systemd_user_unit_dir
+         "${mmoam_systemd_user_unit_dir}")
+  # Belt and braces: the unit directory is always "lib/systemd/user".
+  if(NOT mmoam_systemd_user_unit_dir MATCHES "^lib/systemd/user$")
+    set(mmoam_systemd_user_unit_dir "lib/systemd/user")
+  endif()
+else()
+  set(mmoam_systemd_user_unit_dir "lib/systemd/user")
+endif()
+message(STATUS "TTC user unit directory: ${mmoam_systemd_user_unit_dir}")
+install(FILES share/mmoam-ttc.service
+        DESTINATION ${mmoam_systemd_user_unit_dir})
 
 # --- Packaging (CPack) -----------------------------------------------------
 # The install() rules above are the single source of truth for the file

@@ -123,6 +123,16 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\package-windows.ps1  
     Several quoted arguments make CMake build a *list* and join it with
     `;`, and the stray `;` then lands in front of every description line
     in the `.deb` control file.
+  - **The TTC unit's install directory is `lib/systemd/user`, not
+    `${CMAKE_INSTALL_LIBDIR}/systemd/user`.** systemd's *user* instance
+    searches `/usr/lib/systemd/user` and nothing else; on Fedora
+    `CMAKE_INSTALL_LIBDIR` is `lib64`, so the unit used to land in
+    `/usr/lib64/systemd/user` and `systemctl --user cat mmoam-ttc.service`
+    answered "No files found". `CMakeLists.txt` asks pkg-config for
+    `systemduserunitdir` (Fedora: `/usr/lib/systemd/user`) and falls back to
+    the fixed `lib/systemd/user` where systemd ships no `.pc` file (Debian
+    ships none); the result is kept relative to the install prefix, so CPack
+    stages it correctly. Verified on Fedora 45 and Debian 13.
 - **Flatpak packaging** (`packaging/flatpak/`): the manifest builds from the
   checkout (`"type": "dir"`, `"path": "../.."`, resolved relative to the
   manifest's own directory) with `cmake-ninja`, so `cmake`/`ninja` come from
@@ -232,7 +242,29 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 - `src/i18n/en.json`, `src/i18n/da.json` — 234 source strings, kept in sync by tests.
 - `share/mmoam.desktop`, `share/mmoam.svg`, `share/mmoam-ttc.service` — launcher
   entry, icon and TTC persistent-mode systemd user unit (installed to
-  `${CMAKE_INSTALL_LIBDIR}/systemd/user`).
+  `lib/systemd/user` under the install prefix, i.e. `/usr/lib/systemd/user`).
+  **The unit directory must not follow `CMAKE_INSTALL_LIBDIR`**: on Fedora
+  that is `lib64`, so the unit would land in `/usr/lib64/systemd/user`,
+  which systemd's *user* instance never searches — `systemctl --user cat
+  mmoam-ttc.service` answered "No files found" there. `CMakeLists.txt` takes
+  the path from pkg-config's `systemduserunitdir` (always
+  `/usr/lib/systemd/user`) and falls back to the fixed `lib/systemd/user`
+  where systemd ships no `.pc` file (Debian does not); the result is kept
+  relative to the install prefix so CPack can stage it.
+  The desktop entry is `Categories=Game;Utility;` (main category `Game` first,
+  per the Desktop Menu Specification). `desktop-file-validate` exits 0 but
+  prints the advisory hint *"contains more than one main category"* — `Utility`
+  **is** a main category (§A.1), so the entry legitimately matches both the
+  **Games** and the **Utilities** submenu of the KDE Plasma menu
+  (`/etc/xdg/menus/plasma-applications.menu`: `<Category>Game</Category>` under
+  `<Name>Games</Name>`, `<Category>Utility</Category>` under
+  `<Name>Utilities</Name>`). That is intended, and it is the same shape LOOT
+  ships upstream (`Categories=Game;Qt;Utility;`). Verified on the Debian VM.
+  If the duplicate Utilities entry ever has to go, the spec's purpose-built
+  additional category for a game companion app is `GameTool`
+  ("Companion apps for games, such as addon managers, remote play clients or
+  other tools", related category `Game`) — `Categories=Game;GameTool;` then
+  lands under Games only.
   `PKGBUILD` — Arch recipe (checkout is the source, `.makepkg/` is build dir).
   `CMakeLists.txt` also carries the CPack configuration for the DEB and RPM
   packages (§3).
@@ -496,8 +528,13 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   land in place. Two packaging bugs were fixed for that: the `Depends`
   named `libqt6wayland6`, which does not exist on Debian/Ubuntu (it is
   `libqt6waylandclient6`), and it repeated the libraries `dpkg-shlibdeps`
-  already resolves (§3). The RPM still needs a real Fedora/openSUSE test
-  install. **The Flatpak is built** —
+  already resolves (§3). **The `.rpm` is now test-installed on Fedora 45**:
+  `cpack -G RPM` produces `mmoam-0.1.0-1.x86_64.rpm`, `sudo dnf reinstall -y
+  ./mmoam-0.1.0-1.x86_64.rpm` installs it, and the TTC user unit lands in
+  `/usr/lib/systemd/user/mmoam-ttc.service`, where `systemctl --user cat
+  mmoam-ttc.service` finds it and `systemctl --user enable --now` starts it.
+  The Fedora install is what exposed the `lib64` install-path bug above.
+  **The Flatpak is built** —
   `packaging/flatpak/com.uritechlab.mmoam.json`, app ID
   `com.uritechlab.mmoam` on `org.kde.Platform//6.11` (a real branch on the
   configured `flathub` remote); it builds and installs here as

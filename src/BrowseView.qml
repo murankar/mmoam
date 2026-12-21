@@ -16,7 +16,12 @@ Item {
     // a stale selection can never become a double install.
     readonly property var selectable: selected.filter(function (uid) { return !browse.isInstalledRow(uid) })
     readonly property int selectedCount: selectable.length
-    readonly property var results: addonIndex.search(searchField.text, categoryCombo.currentValue || "", installedFilter)
+    // Reading addons makes the binding follow the catalog's change signal:
+    // search() runs in C++, so QML cannot see which members it reads.
+    readonly property var results: {
+        const snapshot = addonIndex.addons
+        return addonIndex.search(searchField.text, categoryCombo.currentValue || "", installedFilter)
+    }
 
     signal openSettingsRequested()
 
