@@ -4,8 +4,10 @@
 #include <QDir>
 #include <QHostAddress>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalServer>
@@ -1504,6 +1506,16 @@ private slots:
         QVERIFY(!missingError.isEmpty());
     }
 
+    // A UID that is not a plain name must never reach the cache or the network.
+    void detailsRejectsUnsafeUid() {
+        QTemporaryDir cache;
+        AddonIndex index(cache.filePath("cache"), QString("https://example.invalid"));
+        QString error = QStringLiteral("unset");
+        index.requestDetails("../escape", [&](const QVariantMap &, const QString &message) { error = message; });
+        QCOMPARE(error, QString("Add-on details are unavailable for ../escape."));
+        QVERIFY(!QFileInfo::exists(cache.filePath("escape.json")));
+    }
+
     void installerRejectsBadChecksumAndUnsafePaths() {
         QTemporaryDir cache, home;
         const QString addon = home.filePath("ESO/live/AddOns");
@@ -2735,6 +2747,26 @@ private slots:
             return;
         }
         QFAIL("current version was not backed up before restoring");
+    }
+
+    // A manifest that names a folder outside the add-on folder must be refused
+    // as a whole, before anything is copied or moved.
+    void backupRestoreRejectsUnsafeManifestFolders() {
+        QTemporaryDir home;
+        const QString addon = home.filePath("ESO/live/AddOns");
+        const QString backups = home.filePath("backups");
+        QVERIFY(QDir().mkpath(addon));
+        const QString stamp = backups + "/addons/1700000010000";
+        QVERIFY(QDir().mkpath(backups + "/addons/escape"));
+        QVERIFY(write(backups + "/addons/escape/pwned.txt", "escape"));
+        QJsonObject manifest;
+        manifest.insert("type", "remove");
+        manifest.insert("folders", QJsonArray{"../escape"});
+        QVERIFY(QDir().mkpath(stamp));
+        QVERIFY(write(stamp + "/manifest.json", QJsonDocument(manifest).toJson()));
+        QString error;
+        QVERIFY(!backup::restoreAddonBackup(stamp, backups, addon, &error));
+        QVERIFY(!QFileInfo::exists(home.filePath("ESO/live/escape/pwned.txt")));
     }
 
     void backupsListSortsParsesAndDeletesSafely() {
@@ -4894,6 +4926,16 @@ private slots:
     // The Windows install rules are the ones the file system enforces, and
     // they are checked here on every platform.
     void installerWindowsPathRules() {
+        // A single file or folder name must not carry path parts.
+        QVERIFY(installpaths::isSafeFileComponent(QString("SkyUI")));
+        QVERIFY(installpaths::isSafeFileComponent(QString("LibAddonMenu-2.0")));
+        QVERIFY(!installpaths::isSafeFileComponent(QString()));
+        QVERIFY(!installpaths::isSafeFileComponent(QString(".")));
+        QVERIFY(!installpaths::isSafeFileComponent(QString("..")));
+        QVERIFY(!installpaths::isSafeFileComponent(QString("../escape")));
+        QVERIFY(!installpaths::isSafeFileComponent(QString("a/b")));
+        QVERIFY(!installpaths::isSafeFileComponent(QString("a\\b")));
+
         // The Unix rules are unchanged.
         QVERIFY(installpaths::isSafeArchivePath(false, QString("Foo/Bar.lua")));
         QVERIFY(!installpaths::isSafeArchivePath(false, QString("../escape")));

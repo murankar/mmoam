@@ -1,5 +1,6 @@
 #include "backup.h"
 
+#include "installpaths.h"
 #include "manifest.h"
 
 #include <QDateTime>
@@ -503,9 +504,16 @@ bool restoreAddonBackup(const QString &stampDir, const QString &backupDir,
                         const QString &addonDir, QString *error) {
     const QJsonObject record = readManifest(stampDir);
     QStringList folders;
-    for (const QJsonValue &value : record.value(QStringLiteral("folders")).toArray())
-        if (!value.toString().isEmpty())
-            folders << value.toString();
+    for (const QJsonValue &value : record.value(QStringLiteral("folders")).toArray()) {
+        const QString folder = value.toString();
+        if (folder.isEmpty())
+            continue;
+        if (!installpaths::isSafeFileComponent(folder)) {
+            if (error) *error = QStringLiteral("nothing-to-restore");
+            return false;
+        }
+        folders << folder;
+    }
     if (backupDir.isEmpty() || addonDir.isEmpty() || folders.isEmpty()) {
         if (error) *error = QStringLiteral("nothing-to-restore");
         return false;

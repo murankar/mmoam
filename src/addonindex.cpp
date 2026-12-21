@@ -1,6 +1,7 @@
 #include "addonindex.h"
 
 #include "httpclient.h"
+#include "installpaths.h"
 #include "logging.h"
 
 #include <QDateTime>
@@ -334,6 +335,11 @@ QVariantMap AddonIndex::addonFor(const QString &uid) const {
 
 void AddonIndex::requestDetails(const QString &uid,
                                 std::function<void(const QVariantMap &, const QString &)> callback) {
+    // The UID becomes part of a cache file name, so it must be a plain name.
+    if (!installpaths::isSafeFileComponent(uid)) {
+        callback(QVariantMap(), tr("Add-on details are unavailable for %1.").arg(uid));
+        return;
+    }
     qint64 fetched = 0;
     const QJsonValue cached = readCache(detailsPath(uid), &fetched);
     if ((cached.isObject() || cached.isArray()) && fetched > 0

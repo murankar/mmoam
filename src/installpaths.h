@@ -34,4 +34,9 @@ bool isSafeArchivePath(bool windows, const QString &raw);
 // Windows. Same rules as isSafeArchivePath() for one name.
 bool isSafeWindowsName(const QString &name);
 
+// Whether a value is safe as a single file or folder name on this platform.
+// Rejects empty, ".", "..", path separators, NUL and (on Windows) any name
+// the file system refuses. Used for cache keys and backup manifests.
+bool isSafeFileComponent(const QString &name);
+
 } // namespace installpaths

@@ -91,4 +91,12 @@ bool isSafeWindowsName(const QString &name) {
     return isSafeWindowsComponent(name);
 }
 
+bool isSafeFileComponent(const QString &name) {
+    if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral("..")
+        || name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))
+        || name.contains(QChar(0)))
+        return false;
+    return !isWindows() || isSafeWindowsComponent(name);
+}
+
 } // namespace installpaths
