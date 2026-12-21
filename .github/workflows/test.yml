@@ -45,3 +45,86 @@ jobs:
 
       - name: Test
         run: su tester -c 'LANG=en_US.UTF-8 dbus-run-session -- bin/test'
+
+  windows:
+    name: Build and test (Windows)
+    runs-on: windows-latest
+    # Windows baseline for the planned native port. The toolchain is
+    # MSYS2/MinGW-w64 because the Arch dependencies map 1:1 onto MSYS2
+    # packages, pacman mirrors the Arch job's package manager, and a
+    # MinGW-w64 build is the natural base for the planned portable zip (no
+    # VC++ redistributable to ship). UCRT64 is the current MSYS2 environment;
+    # MINGW64 is deprecated upstream.
+    #
+    # EXPECTED FIRST RUN: RED. This job is a baseline, not a passing gate yet.
+    # It is expected to fail, and the failure is the deliverable: it shows
+    # exactly what the port has to fix.
+    #
+    # What is already known to hold on this toolchain:
+    #   - `Qt6::DBus` links. MSYS2 builds Qt's DBus module on Windows
+    #     (`-DFEATURE_dbus=ON`), and `mingw-w64-ucrt-x86_64-qt6-base` depends
+    #     on `mingw-w64-ucrt-x86_64-dbus`, so the session-bus client compiles
+    #     and `libdbus-1-3.dll` is present at runtime. It simply has no bus
+    #     to talk to on a Windows runner.
+    #   - `mode_t` exists. MinGW defines it as `unsigned short` in
+    #     `sys/types.h`, which `archive.h` pulls in, so `installer.cpp`
+    #     compiles; the Unix permission bits it sets are meaningless on
+    #     Windows ACLs, which is a behaviour gap, not a compile error.
+    #   - The `offscreen` platform plugin ships in `qt6-base`, so the tests
+    #     can run headless without a display server.
+    #
+    # Expected breakages, in the order they will show up:
+    #   1. Build — `datascript.cpp` starts data scripts with `/bin/sh`, which
+    #      does not exist on a Windows runner. The runner needs a Windows
+    #      equivalent (PowerShell/`cmd` for `.ps1`/`.bat`).
+    #   2. Build — `portalfilepicker.cpp` is a freedesktop.org XDG portal
+    #      client. There is no session bus on a stock Windows runner, so the
+    #      folder picker has no implementation there.
+    #   3. Test — `tests/mmoam_tests.cpp` writes `#!/bin/sh` fixture scripts
+    #      and asserts on POSIX process-group semantics (`kill(-pgid)`), plus
+    #      the `/proc` scan that detects a running ESO. Those cases cannot
+    #      pass on Windows.
+    #   4. Test — path assumptions. The suite compares POSIX paths, and
+    #      `loggingStateDirFallsBackToPlatformDefault` already branches on
+    #      `Q_OS_WIN`, so expect more path assertions to need the same.
+    # The job stays in the workflow on purpose, red and visible.
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      # MSYS2 documents this problem: without it, checkout converts the tree to
+      # CRLF and CMake then reads the scripts with stray carriage returns. It
+      # is set through the environment rather than `git config --global`,
+      # because checkout runs the system Git for Windows, whose global config
+      # is not the one the MSYS2 shell's git writes to.
+      GIT_CONFIG_COUNT: "1"
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: input
+    steps:
+      - uses: msys2/setup-msys2@v2
+        with:
+          # UCRT64 is the current Windows environment; MINGW64 is deprecated.
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qt6-declarative
+            mingw-w64-ucrt-x86_64-qt6-svg
+            mingw-w64-ucrt-x86_64-libarchive
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gcc
+
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+
+      - name: Test
+        # The Arch job needs a dbus session and an unprivileged user; Windows
+        # needs neither. The offscreen platform plugin replaces X11, and
+        # CMakeLists.txt already sets it on the test; it is repeated here so
+        # the step reads the same as bin/test.
+        run: QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --no-tests=error
