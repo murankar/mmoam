@@ -4,7 +4,7 @@
 from this checkout; it has been built and installed locally as
 `com.uritechlab.mmoam` 0.1.0, and it has been built and smoke-tested on the
 **Debian 13** (trixie) and **Fedora 45** VMs. There is no Flathub listing, no
-remote, and no binary release yet — see the [Flatpak section in the top-level README](../../README.md#flatpak)
+remote, and no binary release yet — see the [Flatpak section in the installation docs](../../docs/installation.md#flatpak)
 for the user-facing wording.
 
 | | |
@@ -281,9 +281,9 @@ is read by the host's systemd, which is why the unit lives there and not in
 the image.
 
 Note that the TTC section in the app's UI is currently greyed out as
-**Coming soon** (see the top-level README), so persistent mode is not
-reachable from the UI yet — the unit above is the way to run the headless
-updater.
+**Coming soon** (see the [Lookup section in the views docs](../../docs/views.md#lookup)),
+so persistent mode is not reachable from the UI yet — the unit above is the
+way to run the headless updater.
 
 ## Validation
 

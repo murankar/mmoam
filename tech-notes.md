@@ -59,4 +59,33 @@ These notes cover build internals and other technical details that aren't needed
 
 ## Dependencies
 
-- On a Debian host the shared libraries are resolved by `dpkg-shlibdeps`, which fills in their exact versions; the hand-written list in the README is the fallback for build hosts without `dpkg-deb`.
+- On a Debian host the shared libraries are resolved by `dpkg-shlibdeps`, which fills in their exact versions; the hand-written `mmoam_deb_depends` list in `CMakeLists.txt` is the fallback for build hosts without `dpkg-deb`. The package names it lists are documented in [the installation docs](docs/installation.md#dependencies).
+
+## Development
+
+```sh
+bin/build                  # cmake into build/, then make
+bin/test                   # build + ctest, offscreen
+bin/package                # build + cpack .deb and .rpm into build/packages/
+/usr/lib/qt6/bin/qmllint --unqualified disable src/*.qml
+cmake --install build --prefix ~/.local   # try it in the launcher
+```
+
+The tests use temporary config directories, fake homes, a local `QTcpServer`
+for the catalog and downloads, and real zip fixtures written with libarchive;
+they never touch your ESO files or need network access. The BBCode converter
+and the details model are covered separately (including nested tags, malformed
+input, disk-cache reuse, thumbnail fallback and local-manifest fallback). The
+look harness can also feed fixtures without touching real settings: `MMOAM_CONFIG_DIR` overrides
+the settings directory, `XDG_CACHE_HOME` relocates `~/.cache/mmoam` and
+`MMOAM_API_BASE` replaces the mmoui endpoint.
+
+Dependencies: Qt 6 (Core, Network, Concurrent, Qml, Quick, QuickControls2,
+DBus, Svg, Wayland), libarchive and CMake, plus a C++ compiler and make from
+`base-devel`. The offscreen tests need a real font, listed as `noto-fonts` in
+`checkdepends`. CMake also installs the TTC persistent-mode user unit
+(`share/mmoam-ttc.service`) into `lib/systemd/user` under the install
+prefix (`/usr/lib/systemd/user`); it is enabled per user with
+`systemctl --user`, no sudo. The unit directory does not follow
+`CMAKE_INSTALL_LIBDIR`: on Fedora that is `lib64`, and systemd's user
+instance never looks in `/usr/lib64/systemd/user`.

@@ -1,9 +1,10 @@
 # AGENTS.md — mmoam handoff for coding agents
 
-Canonical agent-facing status document for `mmoam`. `README.md` is the user
-manual; keep this file short, factual, and current — update it when the code or
-environment changes. Every path, flag, and env var below was checked against
-the checked-out code at HEAD.
+Canonical agent-facing status document for `mmoam`. `README.md` plus the docs
+in `docs/`, `ROADMAP.md`, `CHANGELOG.md` and `tech-notes.md` are the
+user-facing documentation; keep this file short, factual, and current — update
+it when the code or environment changes. Every path, flag, and env var below
+was checked against the checked-out code at HEAD.
 
 ## 1. What it is
 
@@ -298,7 +299,9 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   and zips the result, the `mmoam.cmd` launcher that keeps the app's data
   next to the executable, and a README. No installer and no MSI.
   `bin/build`, `bin/test`, `bin/package` — dev scripts. `CMakeLists.txt`,
-  `LICENSE`, `README.md`, `.github/workflows/test.yml` (Arch container,
+  `LICENSE`, `README.md` (landing page), `ROADMAP.md`, `CHANGELOG.md`,
+  `tech-notes.md`, `docs/` (`views.md`, `installation.md`, `configuration.md`
+  and `screenshots/`), `.github/workflows/test.yml` (Arch container,
   unprivileged user, `dbus-run-session`).
 
 ## 5. Features implemented (v1, ESO)
