@@ -107,6 +107,22 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\package-windows.ps1  
   `CPACK_DEBIAN_PACKAGE_DEPENDS` / `CPACK_RPM_PACKAGE_REQUIRES` are
   best-effort per distro, derived from the PKGBUILD's `qt6-base`,
   `qt6-declarative`, `qt6-svg`, `qt6-wayland` and `libarchive`.
+  - The Debian `Depends` has two sources. With `dpkg-deb` present,
+    `dpkg-shlibdeps` resolves the shared libraries with their exact
+    versions, so the hand-written list keeps only the two runtime plugin
+    packages shlibdeps cannot see (`libqt6svg6`, `libqt6waylandclient6`) —
+    listing the rest again only duplicated them in `Depends`. Without
+    `dpkg-deb` the hand-written `mmoam_deb_depends` list is the fallback and
+    carries the version-agnostic names plus the `t64 | plain` alternatives
+    for the older releases.
+  - **The Debian Wayland package is `libqt6waylandclient6`**, not
+    `libqt6wayland6` — the latter does not exist on Debian/Ubuntu, and a
+    `Depends` naming it made `apt install` fail. The RPM side uses
+    `qt6-qtwayland`, which is the correct Fedora/openSUSE name.
+  - `CPACK_PACKAGE_DESCRIPTION` must stay a **single quoted argument**.
+    Several quoted arguments make CMake build a *list* and join it with
+    `;`, and the stray `;` then lands in front of every description line
+    in the `.deb` control file.
 - **Flatpak packaging** (`packaging/flatpak/`): the manifest builds from the
   checkout (`"type": "dir"`, `"path": "../.."`, resolved relative to the
   manifest's own directory) with `cmake-ninja`, so `cmake`/`ninja` come from
@@ -473,8 +489,15 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   2026-12-20 (it returned HTTP 429 on 2026-12-19).
 - **Non-pacman packaging**: **`.deb` and `.rpm` are done** — CMake CPack
   builds both from the shared `install()` rules (§3); `bin/package` runs it.
-  The dependency names are best-effort per distro and still need a real
-  Debian/Ubuntu and Fedora/openSUSE test install. **The Flatpak is built** —
+  The dependency names are best-effort per distro. **The `.deb` is now
+  test-installed on Debian 13 (trixie)**: the package installs unmodified
+  with `apt install -y ./mmoam_0.1.0_amd64.deb`, the binary reports
+  `mmoam 0.1.0`, and the desktop file, icon and the TTC systemd user unit
+  land in place. Two packaging bugs were fixed for that: the `Depends`
+  named `libqt6wayland6`, which does not exist on Debian/Ubuntu (it is
+  `libqt6waylandclient6`), and it repeated the libraries `dpkg-shlibdeps`
+  already resolves (§3). The RPM still needs a real Fedora/openSUSE test
+  install. **The Flatpak is built** —
   `packaging/flatpak/com.uritechlab.mmoam.json`, app ID
   `com.uritechlab.mmoam` on `org.kde.Platform//6.11` (a real branch on the
   configured `flathub` remote); it builds and installs here as

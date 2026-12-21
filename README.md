@@ -415,10 +415,13 @@ by hand.
 - **Arch / Omarchy** — `qt6-base`, `qt6-declarative`, `qt6-svg`,
   `qt6-wayland`, `libarchive` (from the PKGBUILD's `depends`).
 - **Debian / Ubuntu** — the `.deb` declares a `Depends` on the Qt 6 runtime
-  libraries and `libarchive13`: `libqt6core6t64` (or `libqt6core6`),
+  libraries and `libarchive`: `libqt6core6t64` (or `libqt6core6`),
   `libqt6gui6`, `libqt6network6`, `libqt6qml6`, `libqt6quick6`,
-  `libqt6quickcontrols2-6`, `libqt6dbus6`, `libqt6svg6`, `libqt6wayland6` and
-  `libarchive13`.
+  `libqt6quickcontrols2-6`, `libqt6dbus6`, `libqt6svg6`,
+  `libqt6waylandclient6` and `libarchive13t64` (or `libarchive13`). On a
+  Debian host the shared libraries are resolved by `dpkg-shlibdeps`, which
+  fills in their exact versions; the hand-written list above is the
+  fallback for build hosts without `dpkg-deb`.
 - **Fedora / openSUSE** — the `.rpm` declares `Requires` on `qt6-qtbase`,
   `qt6-qtdeclarative`, `qt6-qtsvg`, `qt6-qtwayland` and `libarchive`.
 - **Flatpak** — nothing to install on the host beyond the runtime and SDK;

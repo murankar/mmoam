@@ -83,11 +83,11 @@ set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_CONTACT "UriX3 <uri@uritechlab.com>")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
     "Manage Elder Scrolls Online add-ons: browse, install, update, remove and back up settings")
+# One quoted argument, not several: CMake would make a list out of several
+# arguments and join them with ";", which then lands in the .deb control file
+# as a stray ";" in front of every description line.
 set(CPACK_PACKAGE_DESCRIPTION
-    "MMO Addon Manager (mmoam) is a small, keyboard-first Elder Scrolls Online\n"
-    "add-on manager: browse the mmoui catalog, install add-ons, resolve their\n"
-    "dependencies, update or remove them with backups, and snapshot\n"
-    "SavedVariables. Built with Qt 6 Quick.")
+    "MMO Addon Manager (mmoam) is a small, keyboard-first Elder Scrolls Online\nadd-on manager: browse the mmoui catalog, install add-ons, resolve their\ndependencies, update or remove them with backups, and snapshot\nSavedVariables. Built with Qt 6 Quick.")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
 set(CPACK_PACKAGE_INSTALL_DIRECTORY "MMO Addon Manager")
 set(CPACK_PACKAGE_CHECKSUM "SHA256")
@@ -105,8 +105,11 @@ set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${CPACK_PACKAGE_CONTACT}")
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://uritechlab.com")
-set(CPACK_DEBIAN_PACKAGE_DEPENDS
-    "libqt6core6t64 | libqt6core6, libqt6gui6, libqt6network6, libqt6qml6, libqt6quick6, libqt6quickcontrols2-6, libqt6dbus6, libqt6svg6, libqt6wayland6, libarchive13")
+# The hand-written fallback list, used when dpkg-shlibdeps cannot run. The
+# "t64" names are the Debian 13 / Ubuntu 24.04 ones and the alternatives keep
+# the older releases, which still use the plain names, working.
+set(mmoam_deb_depends
+    "libqt6core6t64 | libqt6core6, libqt6gui6, libqt6network6, libqt6qml6, libqt6quick6, libqt6quickcontrols2-6, libqt6dbus6, libqt6svg6, libqt6waylandclient6, libarchive13t64 | libarchive13")
 # The long description; CPackDeb prepends the summary line itself.
 set(CPACK_DEBIAN_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
 # Debian file name convention: name_version_arch.deb
@@ -116,8 +119,15 @@ set(CPACK_DEBIAN_FILE_NAME "DEB-DEFAULT")
 find_program(CPACK_DPKG_DEB_EXECUTABLE dpkg-deb)
 if(CPACK_DPKG_DEB_EXECUTABLE)
   set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+  # dpkg-shlibdeps resolves the shared libraries itself, with the exact
+  # versions the binary was linked against. Repeating them here would only
+  # duplicate them in Depends, so the hand-written list shrinks to the two
+  # runtime plugin packages dpkg-shlibdeps cannot see: the SVG icon engine
+  # and the Wayland client library.
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS "libqt6svg6, libqt6waylandclient6")
 else()
   set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS OFF)
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS "${mmoam_deb_depends}")
 endif()
 
 # Fedora/openSUSE. Best-effort dependency names, mirroring the PKGBUILD.
