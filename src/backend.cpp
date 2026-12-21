@@ -66,12 +66,13 @@ QString defaultConfigDir() {
 } // namespace
 
 Backend::Backend(const QString &configDir, const QString &homeDir, QObject *parent, const QString &documentsDir,
-                 bool forceWindows)
+                 bool forceWindows, bool forceUnix)
     : QObject(parent),
       m_configDir(QDir::cleanPath(configDir.isEmpty() ? defaultConfigDir() : configDir)),
       m_homeDir(QDir::cleanPath(homeDir.isEmpty() ? QDir::homePath() : homeDir)),
       m_documentsDir(QDir::cleanPath(documentsDir)),
-      m_forceWindows(forceWindows) {
+      m_forceWindows(forceWindows),
+      m_forceUnix(forceUnix) {
     loadSettings();
     // The font the UI starts with, so QML can bind to it right away.
     m_appFont = appfont::resolve(m_fontFamily, m_fontSize, m_fontUnit);
@@ -451,13 +452,22 @@ void Backend::setFilePicker(FilePicker *picker) {
     connect(m_filePicker, &FilePicker::failed, this, &Backend::setStatusMessage);
 }
 
+bool Backend::usesWindowsRules() const {
+    // The real platform decides, unless a test forces the other platform's
+    // rules: forceUnix wins over forceWindows, so a test always knows which
+    // layout it is looking at.
+    if (m_forceUnix)
+        return false;
+    return m_forceWindows || esolocator::isWindows();
+}
+
 QVariantList Backend::detectEsoDirs() {
     // Windows and Unix keep their add-ons in different places: the native
     // Windows install lives in the Documents known folder, the Unix one runs
     // through Proton/Wine. The known folder is asked for by name, because
     // Documents can be redirected to OneDrive.
     QString documentsDir = m_documentsDir;
-    const bool windows = m_forceWindows || esolocator::isWindows();
+    const bool windows = usesWindowsRules();
     if (documentsDir.isEmpty() && windows)
         documentsDir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
 
@@ -594,7 +604,7 @@ QString Backend::savedVariablesDir() const {
 }
 
 QString Backend::typicalEsoPath() const {
-    const bool windows = m_forceWindows || esolocator::isWindows();
+    const bool windows = usesWindowsRules();
     if (windows) {
         QString documents = m_documentsDir;
         if (documents.isEmpty())

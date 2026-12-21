@@ -262,6 +262,27 @@ bool makeAddonDir(const QString &path) {
     return QDir().mkpath(path);
 }
 
+// The service commands this platform's manager runs: the systemd lines on
+// Unix, the Scheduled Task lines on Windows. The cases below check the flow
+// around them, so they follow the platform instead of assuming one.
+QStringList serviceEnableArgs() {
+    if (ttcservice::isWindows())
+        return ttcservice::windowsEnableCommand();
+    return ttcservice::unixEnableCommand();
+}
+
+QStringList serviceDisableArgs() {
+    if (ttcservice::isWindows())
+        return ttcservice::windowsDeleteCommand();
+    return ttcservice::unixDisableCommand();
+}
+
+// Whether the manager ran this command. A Scheduled Task is created and then
+// started, so the enable command is not the last one on Windows.
+bool ranCommand(const QList<QStringList> &calls, const QStringList &command) {
+    return calls.contains(command);
+}
+
 // Stands in for the portal picker: no D-Bus in the tests.
 class FakePicker : public FilePicker {
 public:
@@ -1127,10 +1148,12 @@ private slots:
     }
 
     // The typical path the Help view shows follows the platform: the Documents
-    // known folder on Windows, the Steam/Proton prefix on Unix.
+    // known folder on Windows, the Steam/Proton prefix on Unix. Both rules are
+    // checked here on every platform, because the backend can be told which
+    // platform's rules to use.
     void typicalPathFollowsThePlatform() {
         QTemporaryDir config, home, documents;
-        Backend onUnix(config.path(), home.path());
+        Backend onUnix(config.path(), home.path(), nullptr, QString(), false, true);
         QCOMPARE(onUnix.typicalEsoPath(),
                  QStringLiteral("~/.steam/steam/steamapps/compatdata/306130/pfx/drive_c/users/steamuser/"
                                 "Documents/Elder Scrolls Online/"));
@@ -2952,7 +2975,9 @@ private slots:
             + "/.steam/steam/steamapps/compatdata/306130/pfx/drive_c/users/steamuser/Documents/Elder Scrolls Online";
         QVERIFY(makeAddonDir(base + "/live/AddOns"));
         QVERIFY(makeAddonDir(base + "/liveeu/AddOns"));
-        Backend backend(home.filePath("config"), home.path());
+        // The Unix rules are forced, so the Steam/Proton layout is found on
+        // every platform.
+        Backend backend(home.filePath("config"), home.path(), nullptr, QString(), false, true);
         QCOMPARE(backend.serverLabel("live"), QString("Live NA"));
         QCOMPARE(backend.serverLabel("liveeu"), QString("Live EU"));
         const QVariantList candidates = backend.candidates();
@@ -2966,7 +2991,8 @@ private slots:
         const QString addon = base + "/live/AddOns";
         QVERIFY(makeAddonDir(addon + "/SkyUI"));
         backend.setAddonDir(addon);
-        QCOMPARE(backend.savedVariablesDir(), QDir::cleanPath(base + "/live/SavedVariables"));
+        // The path the backend hands out uses the platform's separators.
+        QCOMPARE(backend.savedVariablesDir(), QDir::toNativeSeparators(base + "/live/SavedVariables"));
     }
 
     void helpViewShowsShortcutsInstructionsPathsAndCopies() {
@@ -2981,7 +3007,9 @@ private slots:
         Translator translator(dir.filePath("language"));
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend(dir.filePath("config"), home);
+        // The Unix rules are forced, so the Steam/Proton layout and the Unix
+        // typical path are the ones the Help view shows on every platform.
+        Backend backend(dir.filePath("config"), home, nullptr, QString(), false, true);
         QVERIFY(backend.saveSettings(addon, backups, "live"));
         FakePicker picker;
         backend.setFilePicker(&picker);
@@ -3886,7 +3914,9 @@ private slots:
         QVERIFY(makeAddonDir(base + "/live/AddOns"));
         QVERIFY(makeAddonDir(base + "/pts/AddOns"));
 
-        Backend backend(config.path(), home.path());
+        // The Unix rules are forced, so the Steam/Proton layout is found on
+        // every platform.
+        Backend backend(config.path(), home.path(), nullptr, QString(), false, true);
         QCOMPARE(backend.serverLabel("pts"), QString("PTS"));
         QVERIFY(!backend.ptsEnabled());
         QVERIFY(backend.ptsCopyDefault().isEmpty());
@@ -4559,11 +4589,14 @@ private slots:
             calls << args;
             return 0;
         });
-        const QStringList enableArgs{"systemctl", "--user", "enable", "--now", "mmoam-ttc.service"};
-        const QStringList disableArgs{"systemctl", "--user", "disable", "--now", "mmoam-ttc.service"};
+        // The systemd unit enables itself with --now; a Scheduled Task is
+        // created and then started, so it takes two commands.
+        const QStringList enableArgs = serviceEnableArgs();
+        const QStringList disableArgs = serviceDisableArgs();
+        const int enableCalls = ttcservice::isWindows() ? 2 : 1;
 
         mgr.setMode("persistent");
-        QCOMPARE(calls.size(), 1);
+        QCOMPARE(calls.size(), enableCalls);
         QCOMPARE(calls.first(), enableArgs);
         QCOMPARE(mgr.mode(), QString("persistent"));
         const QString heartbeat = state.filePath("ttc-heartbeat");
@@ -4618,12 +4651,14 @@ private slots:
             calls << args;
             return 0;
         });
-        const QStringList enableArgs{"systemctl", "--user", "enable", "--now", "mmoam-ttc.service"};
-        const QStringList disableArgs{"systemctl", "--user", "disable", "--now", "mmoam-ttc.service"};
-        const QStringList activeArgs{"systemctl", "--user", "is-active", "mmoam-ttc.service"};
+        // The systemd unit enables itself with --now; a Scheduled Task is
+        // created and then started, so it takes two commands.
+        const QStringList enableArgs = serviceEnableArgs();
+        const QStringList disableArgs = serviceDisableArgs();
+        const QStringList activeArgs = ttcservice::unixStatusCommand();
 
         mgr.enableService();
-        QCOMPARE(calls.last(), enableArgs);
+        QVERIFY(ranCommand(calls, enableArgs));
         QCOMPARE(mgr.mode(), QString("persistent"));
         const QFileInfo heartbeat(state.filePath("ttc-heartbeat"));
         QVERIFY(heartbeat.exists());
@@ -4637,7 +4672,7 @@ private slots:
 
         calls.clear();
         mgr.setMode("persistent");
-        QCOMPARE(calls.last(), enableArgs);
+        QVERIFY(ranCommand(calls, enableArgs));
         QCOMPARE(mgr.mode(), QString("persistent"));
         calls.clear();
         mgr.setMode("off");
@@ -4645,6 +4680,12 @@ private slots:
         QCOMPARE(calls.first(), disableArgs);
         QCOMPARE(mgr.mode(), QString("off"));
 
+        // The state of the systemd unit comes from its exit code. The
+        // Scheduled Task has no such equivalent: its state is read from the
+        // listing, which ttcWindowsScheduledTaskStateIsReadFromTheListing
+        // covers.
+        if (!isUnix())
+            return;
         calls.clear();
         mgr.refreshServiceState();
         QCOMPARE(mgr.serviceState(), QString("running"));
@@ -5303,9 +5344,9 @@ private slots:
         QVERIFY(!mode->property("enabled").toBool());
         ttc.setMode("persistent");
         QTRY_COMPARE(ttc.mode(), QString("persistent"));
-        const QStringList enableArgs{"systemctl", "--user", "enable", "--now", "mmoam-ttc.service"};
+        const QStringList enableArgs = serviceEnableArgs();
         QVERIFY(!calls.isEmpty());
-        QCOMPARE(calls.last(), enableArgs);
+        QVERIFY(ranCommand(calls, enableArgs));
         auto *state = item(window->contentItem(), "ttcServiceState");
         QVERIFY(state);
         QTRY_COMPARE(state->property("text").toString(), QString("running"));
@@ -9036,7 +9077,9 @@ end
             QVERIFY(bat.value("dataScript").toString().endsWith("downloadnewdata.BAT", Qt::CaseInsensitive));
             QCOMPARE(bat.value("dataScriptRunnable").toBool(), false);
         } else {
-            QCOMPARE(sh.value("dataScript").toString(), QString());
+            // Windows has no shell that runs a .sh script, so the script is
+            // still found and reported, but it is not runnable.
+            QVERIFY(sh.value("dataScript").toString().endsWith("DownloadNewData.sh", Qt::CaseInsensitive));
             QCOMPARE(sh.value("dataScriptRunnable").toBool(), false);
             QVERIFY(bat.value("dataScript").toString().endsWith("downloadnewdata.BAT", Qt::CaseInsensitive));
             QCOMPARE(bat.value("dataScriptRunnable").toBool(), true);

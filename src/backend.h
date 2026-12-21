@@ -44,9 +44,10 @@ public:
     // documentsDir overrides the Documents known folder (Windows); leave it
     // empty to use the real one. forceWindows makes the detection use the
     // Windows rules on any platform, so the Windows layout can be tested
-    // on Linux.
+    // on Linux. forceUnix is its counterpart: it makes the detection use the
+    // Unix rules, so the Steam/Proton layout can be tested on Windows.
     explicit Backend(const QString &configDir = {}, const QString &homeDir = {}, QObject *parent = nullptr,
-                     const QString &documentsDir = {}, bool forceWindows = false);
+                     const QString &documentsDir = {}, bool forceWindows = false, bool forceUnix = false);
 
     QString addonDir() const { return m_addonDir; }
     QString backupDir() const { return m_backupDir; }
@@ -137,6 +138,9 @@ signals:
 
 private:
     QString settingsPath() const;
+    // Whether the detection uses the Windows rules: the real platform,
+    // unless a test forces the other platform's rules.
+    bool usesWindowsRules() const;
     void loadSettings();
     void setStatusMessage(const QString &message);
     // Writes the PTS defaults on their own so a dialog answer survives even
@@ -161,6 +165,9 @@ private:
     // Forces the Windows detection rules; only the tests set this, so the
     // Windows layout can be checked on any platform.
     bool m_forceWindows = false;
+    // Forces the Unix detection rules; the counterpart of m_forceWindows,
+    // so the Steam/Proton layout can be checked on any platform.
+    bool m_forceUnix = false;
     QString m_addonDir;
     QString m_backupDir;
     QString m_serverDir = QStringLiteral("live");
