@@ -51,8 +51,8 @@
   </keywords>
 
   <url type="homepage">https://uritechlab.com</url>
-  <url type="bugtracker">https://uritechlab.com</url>
-  <url type="vcs-browser">https://uritechlab.com</url>
+  <url type="bugtracker">https://github.com/murankar/mmoam/issues</url>
+  <url type="vcs-browser">https://github.com/murankar/mmoam</url>
 
   <developer id="com.uritechlab">
     <name>UriX3</name>
@@ -89,24 +89,32 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/uritechlab/mmoam/main/docs/screenshots/browse.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/browse.png</image>
       <caption>Browse view with the mmoui add-on catalog</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/uritechlab/mmoam/main/docs/screenshots/installed.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/installed.png</image>
       <caption>Installed add-ons, with update detection</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/uritechlab/mmoam/main/docs/screenshots/backups.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/backups.png</image>
       <caption>Dated SavedVariables and add-on snapshots</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/uritechlab/mmoam/main/docs/screenshots/settings.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/lookup.png</image>
+      <caption>Add-on details, with price lookup data</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/settings.png</image>
       <caption>Detected locations and customizable key bindings</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/uritechlab/mmoam/main/docs/screenshots/help.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/help.png</image>
       <caption>The keyboard shortcut table</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/about.png</image>
+      <caption>The about dialog</caption>
     </screenshot>
   </screenshots>
 </component>
