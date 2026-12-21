@@ -28,15 +28,21 @@ the checked-out code at HEAD.
   installer and backups"); the working tree carries the Windows-specific
   behavior (phase 3: Scheduled Task instead of systemd, Windows install path
   rules) and the parked `.github/workflows/test.yml`.
-- **Phase 4 (the Windows portable zip) is scripted but has never been built
-  on Windows.** `packaging/windows/package-windows.ps1` stages the app, runs
+- **Phase 4 (the Windows portable zip) is built and verified on Windows.**
+  `packaging/windows/package-windows.ps1` stages the app, runs
   `windeployqt` and zips the result; `packaging/windows/mmoam.cmd` is the
-  launcher. The script parses cleanly under PowerShell 7.4.6 and its logic
-  was exercised on Linux against a stubbed `windeployqt`, but the real
-  tool has never run and the zip has never been unzipped on Windows.
-  There is no MSI and no installer — by user decision the zip is handed to a
-  Windows tester as-is. This phase also added the `MMOAM_CACHE_DIR` env
-  override (`logging::cacheDir()`), because Qt resolves
+  launcher. The build was done on a Windows VM with MSYS2 UCRT64
+  (Qt 6.12.1, gcc 16.2, CMake, Ninja), and the script produced
+  `mmoam-0.1.0-windows-x86_64.zip` (50.7 MB, 1410 files, 135 MB unzipped).
+  Testing the zip on a clean `PATH` (no MSYS2) found and fixed two packaging
+  bugs: the missing MinGW runtime DLLs (`libgcc_s_seh-1`, `libstdc++-6`,
+  `libwinpthread-1`) and a QML import path mismatch (`windeployqt` writes
+  `<app>\qml`, but Qt looks in `<app>\share\qt6\qml` with the MSYS2 prefix).
+  Verified: all imports resolve, `mmoam.exe --version` prints `mmoam 0.1.0`,
+  the GUI starts, and the launcher creates `data\config`, `data\state` and
+  `data\cache`. There is no MSI and no installer — by user decision the zip
+  is handed to a Windows tester as-is. This phase also added the
+  `MMOAM_CACHE_DIR` env override (`logging::cacheDir()`), because Qt resolves
   `QStandardPaths::CacheLocation` from the LocalAppData known folder on
   Windows and never reads `XDG_CACHE_HOME` there.
 - `bin/test` is green offscreen. `makepkg -f` builds
@@ -126,8 +132,12 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\package-windows.ps1  
   up), then `CMAKE_PREFIX_PATH`, then the `PATH`, with `-QtDir` overriding
   all three; it stages the app in `build\windows-portable\mmoam\`, runs
   `windeployqt --dir <stage> --qmldir src` (so the QtQuick, Controls,
-  Material and Layouts modules are deployed with the DLLs, the `qwindows`
-  plugin and the VC++ runtime), checks that `platforms\qwindows.dll` landed,
+  Material and Layouts modules are deployed with the DLLs and the `qwindows`
+  plugin), checks that `platforms\qwindows.dll` landed, moves the QML
+  modules to `share\qt6\qml` when the Qt install uses that layout (MSYS2; Qt
+  looks under `QLibraryInfo::QmlImportsPath`, which follows the install),
+  copies the MinGW runtime (`libgcc_s_seh-1`, `libstdc++-6`,
+  `libwinpthread-1`; `windeployqt` only covers the MSVC redistributable),
   copies `LICENSE`, `share/mmoam.svg` and `mmoam.cmd`, writes the
   `portable` marker, and zips it into
   `build\packages\mmoam-<version>-windows-x86_64.zip`. The launcher
@@ -135,9 +145,11 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\package-windows.ps1  
   `MMOAM_CACHE_DIR` to `%~dp0data\{config,state,cache}`, creates the `data`
   tree and the `portable` marker, and runs `mmoam.exe` from its own
   directory. `.gitattributes` in that directory pins `mmoam.cmd` to CRLF,
-  because `cmd.exe` needs it. **Never run on Windows**: the script parses
-  cleanly under PowerShell 7.4.6 and its logic was exercised on Linux with
-  a stubbed `windeployqt`, but the real tool has never run.
+  because `cmd.exe` needs it. **Built and verified on Windows** with MSYS2
+  UCRT64 (Qt 6.12.1, gcc 16.2, CMake, Ninja): the zip (50.7 MB, 1410 files,
+  135 MB unzipped) was unzipped on a clean `PATH` without MSYS2, every import
+  resolved, `mmoam.exe --version` printed `mmoam 0.1.0`, the GUI started,
+  and the launcher created `data\config`, `data\state` and `data\cache`.
 - Look harness — never launch the GUI window from an agent shell:
 
   ```sh
@@ -546,27 +558,32 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
     not do: `Backend::esoRunningCheckAvailable()` (new QML property) tells
     `BackupsView.qml` which of the two it is, and the hint says the app
     cannot check on this platform.
-  **Phase 4 (portable zip packaging) is scripted, not built**:
+  **Phase 4 (portable zip packaging) is built and verified on Windows**:
   `packaging/windows/package-windows.ps1` stages the app, runs `windeployqt`
   and zips the result into `mmoam-<version>-windows-x86_64.zip`;
   `packaging/windows/mmoam.cmd` is the launcher that keeps the app's data
-  next to the executable. **By user decision there is no MSI and no
-  installer** — the zip is handed to a Windows tester as-is. This phase also
-  added the `MMOAM_CACHE_DIR` env override (`logging::cacheDir()`), because
-  Qt resolves `QStandardPaths::CacheLocation` from the LocalAppData known
-  folder on Windows and never reads `XDG_CACHE_HOME` there; without it the
-  "portable" app would still write its catalog into the user's profile.
-  **Not verified without a Windows machine**: that
-  `QStandardPaths::DocumentsLocation` really follows the OneDrive
-  redirection on a real Windows install, and that the game actually writes
-  there; that `schtasks.exe` accepts the exact command lines (the quoting
-  was checked against the C runtime's argument rules, not against a real
-  `schtasks.exe`); that the Scheduled Task really starts at logon and
-  shows "Running" while it works; and that `windeployqt` deploys what the
-  zip needs — the script's arguments were checked against the Qt 6
-  documentation and the script's logic was exercised on Linux with a stubbed
-  `windeployqt`, but the real tool has never run and the zip has never been
-  built or unzipped on Windows. **Still to do**: Windows CI.
+  next to the executable. It was built on a Windows VM with MSYS2 UCRT64
+  (Qt 6.12.1, gcc 16.2, CMake, Ninja) into
+  `mmoam-0.1.0-windows-x86_64.zip` (50.7 MB, 1410 files, 135 MB unzipped).
+  Testing the zip on a clean `PATH` without MSYS2 found and fixed two
+  packaging bugs: the missing MinGW runtime DLLs (`libgcc_s_seh-1`,
+  `libstdc++-6`, `libwinpthread-1`) and a QML import path mismatch
+  (`windeployqt` writes `<app>\qml`, but Qt looks in `<app>\share\qt6\qml`
+  with the MSYS2 prefix). Verified: all imports resolve, `mmoam.exe
+  --version` prints `mmoam 0.1.0`, the GUI starts, and the launcher creates
+  `data\config`, `data\state` and `data\cache`. **By user decision there is
+  no MSI and no installer** — the zip is handed to a Windows tester as-is.
+  This phase also added the `MMOAM_CACHE_DIR` env override
+  (`logging::cacheDir()`), because Qt resolves
+  `QStandardPaths::CacheLocation` from the LocalAppData known folder on
+  Windows and never reads `XDG_CACHE_HOME` there; without it the "portable"
+  app would still write its catalog into the user's profile.
+  **Not verified yet**: that `QStandardPaths::DocumentsLocation` really
+  follows the OneDrive redirection on a real Windows install, and that the
+  game actually writes there; that `schtasks.exe` accepts the exact command
+  lines (the quoting was checked against the C runtime's argument rules, not
+  against a real `schtasks.exe`); that the Scheduled Task really starts at
+  logon and shows "Running" while it works. **Still to do**: Windows CI.
 - **KDE/GNOME portability**: no KDE base dependency; outside Omarchy the app
   uses a dark fallback palette with the `#FFD60A` accent and does not read KDE
   or GNOME color schemes.

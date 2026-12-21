@@ -386,23 +386,26 @@ Scrolls Online's `AddOns` folder, which the app finds in your Documents
 folder.
 
 To build the zip yourself, on a Windows machine with Qt 6 and a compiler
-installed, run from a Developer Command Prompt:
+installed, the tested setup is an **MSYS2 UCRT64** shell (Qt 6.12.1, gcc
+16.2, CMake and Ninja):
 
-```bat
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/Qt/6.8.0/msvc2022_64
-cmake --build build --config Release
-powershell -ExecutionPolicy Bypass -File packaging\windows\package-windows.ps1
+```sh
+cmake -G Ninja -B build -S . -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+powershell -ExecutionPolicy Bypass -File packaging/windows/package-windows.ps1
 ```
 
-The archive lands in `build\packages\mmoam-0.1.0-windows-x86_64.zip`. The
-script deploys the Qt runtime with `windeployqt`, so the zip does not need
-Qt on the target machine. See
+The archive lands in `build\packages\mmoam-0.1.0-windows-x86_64.zip` (50.7 MB;
+1410 files, 135 MB unzipped). The script deploys the Qt runtime with
+`windeployqt` and bundles the MinGW runtime, so the zip needs neither Qt nor
+MSYS2 on the target machine. See
 [`packaging/windows/README.md`](packaging/windows/README.md) for the options
-and for what has and has not been verified on a real Windows machine.
+and the details.
 
-**This path has never been run on Windows** — the script and the launcher
-have been checked against the sources, but the zip has not been built or
-unzipped on a real Windows machine yet.
+**The zip has been built and tested on Windows**: on a clean `PATH` without
+MSYS2, every import resolves, `mmoam.exe --version` prints `mmoam 0.1.0`, the
+window starts, and `mmoam.cmd` creates `data\config`, `data\state` and
+`data\cache`.
 
 ### Dependencies
 
@@ -580,15 +583,15 @@ backed up before the saved folders are copied back.
   systemd unit the Unix build uses. The installer also follows the Windows
   file-name rules (reserved device names, forbidden characters) and keeps
   extracted files writable, because Windows maps a missing write bit to the
-  read-only attribute. **A portable zip is now scripted**:
-  `packaging/windows/package-windows.ps1` stages the app, runs `windeployqt`
-  and zips the result into `mmoam-<version>-windows-x86_64.zip`; the
-  `mmoam.cmd` launcher keeps the settings, the state and the catalog cache
-  next to the executable, so the folder can be moved anywhere.
-  **Not verified without a Windows machine**: the Scheduled Task command
-  lines and the logon trigger, and the portable build itself — the script
-  and the launcher have been checked against the sources, but `windeployqt`
-  has never run and the zip has never been built or unzipped on Windows.
+  read-only attribute. **The portable zip is built and tested**:
+  `packaging/windows/package-windows.ps1` produced
+  `mmoam-0.1.0-windows-x86_64.zip` on a Windows VM (MSYS2 UCRT64, Qt 6.12.1,
+  gcc 16.2); the `mmoam.cmd` launcher keeps the settings, the state and the
+  catalog cache next to the executable, so the folder can be moved anywhere.
+  On a clean `PATH` without MSYS2 every import resolves, `--version` prints
+  `mmoam 0.1.0`, the window starts and the launcher creates the `data` tree.
+  **Not verified yet**: the Scheduled Task command lines and the logon
+  trigger on a real install.
   **Still to do**: Windows CI.
 
 ## Attribution and license
