@@ -191,6 +191,42 @@ if (-not (Test-Path $qwindows)) {
     throw "windeployqt did not deploy the Windows platform plugin ($qwindows is missing)."
 }
 
+# --- the QML module layout ------------------------------------------------
+# windeployqt deploys the QML modules under <stage>\qml, but Qt looks for
+# them under QLibraryInfo::QmlImportsPath, which follows the Qt install's
+# layout. The official Qt installers use <prefix>\qml; MSYS2 (and other
+# distro builds) use <prefix>\share\qt6\qml. Once unzipped, the prefix is the
+# directory that holds the Qt DLLs - the app directory - so mirror the Qt
+# install's layout in the staging tree. Without this the engine only finds
+# the qmldir embedded in the Qt DLLs (in a shared build those have no
+# statically linked plugin) and the app fails with
+# 'module "QtQuick.Controls" plugin "qtquickcontrols2plugin" not found'.
+$deployedQml = Join-Path $stage 'qml'
+if ((Test-Path $deployedQml) -and (Test-Path (Join-Path $qtRoot 'share\qt6\qml'))) {
+    $shareQt6 = Join-Path $stage 'share\qt6'
+    New-Item -ItemType Directory -Path $shareQt6 -Force | Out-Null
+    Move-Item -Path $deployedQml -Destination (Join-Path $shareQt6 'qml')
+    Write-Host '==> QML modules moved to share\qt6\qml (MSYS2 Qt layout)'
+}
+
+# --- the MinGW runtime -----------------------------------------------------
+# windeployqt deploys the Qt DLLs and their dependencies, but not the MinGW
+# runtime the executable itself links against (its compiler-runtime pass only
+# covers the MSVC redistributable). A UCRT64/MinGW build needs these three
+# next to mmoam.exe, or it exits with STATUS_DLL_NOT_FOUND before main().
+foreach ($runtimeDll in @('libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll')) {
+    $candidates = @(Join-Path $qtRoot "bin\$runtimeDll")
+    $onPath = Get-Command $runtimeDll -ErrorAction SilentlyContinue
+    if ($onPath) { $candidates += $onPath.Source }
+    $source = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($source) {
+        Copy-Item -Path $source -Destination (Join-Path $stage $runtimeDll) -Force
+        Write-Host "==> MinGW runtime: $runtimeDll"
+    } elseif (-not (Test-Path (Join-Path $stage $runtimeDll))) {
+        Write-Warning "MinGW runtime $runtimeDll not found; the zip may not start on a machine without MinGW installed."
+    }
+}
+
 # --- the data files --------------------------------------------------------
 $license = Join-Path $SourceDir 'LICENSE'
 if (Test-Path $license) {
