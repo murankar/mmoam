@@ -6,11 +6,42 @@
 
 ![Browse view with a sample add-on catalog](docs/screenshots/browse.png)
 
-MMO Addon Manager (`mmoam`) is a small, keyboard-first desktop app for managing
-**The Elder Scrolls Online** add-ons. It browses the public mmoui catalog,
-installs and updates add-ons, resolves their dependencies, removes them with a
-backup, and snapshots your SavedVariables. It is a native Linux alternative to
-the existing ESO add-on managers, with a keyboard workflow.
+## Contents
+
+- [About](#about)
+- [Version](#version)
+- [Features](#features)
+- [The views](#the-views)
+  - [Browse](#browse)
+  - [Installed](#installed)
+  - [Backups](#backups)
+  - [Help](#help)
+  - [Settings, About, shortcuts](#settings-about-shortcuts)
+  - [Lookup](#lookup)
+- [Focus and navigation](#focus-and-navigation)
+- [Removal rules](#removal-rules)
+- [Installation](#installation)
+  - [Arch / Omarchy](#arch--omarchy)
+  - [Debian / Ubuntu](#debian--ubuntu)
+  - [Fedora / openSUSE](#fedora--opensuse)
+  - [Flatpak](#flatpak)
+  - [Windows (portable zip)](#windows-portable-zip)
+  - [Dependencies](#dependencies)
+  - [Not available yet](#not-available-yet)
+- [Development](#development)
+- [Files and settings](#files-and-settings)
+- [Shortcuts](#shortcuts)
+- [Backups and restore](#backups-and-restore)
+- [Roadmap](#roadmap)
+- [Attribution and license](#attribution-and-license)
+- [Changelog](CHANGELOG.md)
+- [Technical notes](tech-notes.md)
+
+## About
+
+MMO Addon Manager (`mmoam`) is a Linux-first add-on manager for **The Elder Scrolls Online** (ESO). I wanted a native installed package for managing my ESO add-ons, and that goal grew into builds for four installation formats: Arch Linux, RPM, DEB, and Flatpak. At the last minute, I also added a portable launcher for Windows 10.
+
+I wanted MMO Addon Manager to be a complete add-on management tool for ESO, covering installing, updating, dependency management, and removal. Since I use Arch — and Arch does Arch things — I wanted to protect my add-ons and their in-game settings. That is why I included a backup system, making a fresh install of ESO and its add-ons as painless as possible.
 
 Highlights:
 
@@ -38,23 +69,7 @@ v1 is ESO-only. A World of Warcraft profile is planned as the second game; see
 
 ## Version
 
-**Current version: 0.1.0** — the first release.
-
-0.1.0 includes the milestone set marked **Done (M2–M8)** in the
-[Roadmap](#roadmap):
-
-- The window shell, the settings view and the first-launch setup gate.
-- Catalog browse and install, with add-on details panes.
-- The Installed view, with update detection against mmoui's `UIVersion`.
-- The dependency resolver, with a confirm/decline dialog before install.
-- SavedVariables and add-on backups, and restore with a safety snapshot.
-- The Help view, and customizable keybindings.
-- Dependency-aware removal, and optional PTS server support.
-- The native TTC price-table updater — work in progress; its section is greyed
-  out as **Coming soon** in the current UI (see [Lookup](#lookup)).
-- Packaging for Arch (`.pkg.tar.zst`), Debian/Ubuntu (`.deb`) and
-  Fedora/openSUSE (`.rpm`), plus a Flatpak manifest that builds from this
-  checkout, plus the documentation.
+**Current version: 0.1.0** — the first release. See the [Changelog](CHANGELOG.md).
 
 ## Features
 
@@ -243,15 +258,11 @@ outcome, including a kept library, is explained in the status line.
 
 ## Installation
 
-The app is built and packaged from this checkout. There is no binary release
-and no AUR, Flathub or Nix package yet — pick the format that matches your
-distribution below. The Flatpak manifest exists in the repository and builds,
-but it is not published to any remote.
+MMO Addon Manager is still early. There are no ready-made downloads yet, so you'll build it from this repository. Choose your system below — on Linux, you'll use a terminal for a few commands.
 
 ### Arch / Omarchy
 
-The PKGBUILD builds straight from this checkout — no tarball or AUR package is
-needed:
+If you use Arch Linux or Omarchy, build and install from the repository:
 
 ```sh
 git clone <this repository's URL> mmoam
@@ -259,137 +270,77 @@ cd mmoam
 makepkg -si
 ```
 
-`makepkg -f` rebuilds the package in place; `check()` runs the Qt test suite
-offscreen as part of the build. Generated files live in `.makepkg/`, `build/`
-and the final `mmoam-*.pkg.tar.zst`, all gitignored. `makepkg --printsrcinfo`
-prints the generated source info (no `.SRCINFO` is committed).
-
-If you first tried the app from `~/.local` as described under Development,
-remove that copy after installing the package, or its desktop entry keeps
-shadowing the packaged one:
-
-```sh
-xargs rm < build/install_manifest.txt
-```
-
 Uninstall with:
 
 ```sh
-sudo pacman -R mmoam        # add -ns to also remove unneeded dependencies
+sudo pacman -R mmoam
 ```
 
 ### Debian / Ubuntu
 
-The `.deb` is built with CMake CPack from the same `install()` rules the Arch
-recipe uses, so the file layout is identical in all three formats.
+Build the package:
 
 ```sh
-bin/package                  # builds the app, then cpack DEB and RPM
+bin/package
 ```
 
-The package lands in `build/packages/`:
+Then install the `.deb` from `build/packages/`:
 
 ```sh
 sudo apt install ./build/packages/mmoam_0.1.0_amd64.deb
 ```
 
-`cpack -G DEB` can also be run directly from the build directory. Building
-the `.deb` needs no extra tooling.
-
 ### Fedora / openSUSE
 
-The `.rpm` comes from the same `bin/package` run and the same `install()` rules:
+Build the package:
 
 ```sh
-bin/package                  # builds the app, then cpack DEB and RPM
+bin/package
 ```
 
-The package lands in `build/packages/`:
+Then install the `.rpm` from `build/packages/` (Fedora example):
 
 ```sh
 sudo dnf install ./build/packages/mmoam-0.1.0-1.x86_64.rpm
 ```
 
-`cpack -G RPM` can also be run directly from the build directory. Building the
-`.rpm` needs `rpmbuild`; `bin/package` skips the RPM generator when `rpmbuild`
-is not installed. The `.rpm` was test-installed on Fedora 45: the package
-installs with `dnf`, the binary reports `mmoam 0.1.0`, and the TTC user unit
-lands in `/usr/lib/systemd/user/mmoam-ttc.service`, where
-`systemctl --user cat mmoam-ttc.service` finds it.
+Building the RPM needs `rpmbuild`. If it isn't installed, `bin/package` still builds the `.deb` and skips the RPM.
 
 ### Flatpak
 
-**Buildable from this repository, not published yet.** There is no Flathub
-listing and no remote to install from — the manifest in
-[`packaging/flatpak/`](packaging/flatpak/) builds the app from this checkout,
-for the immutable systems the roadmap cares about (Bazzite, Silverblue,
-Kinoite, Aurora, Bluefin). It has been built and installed locally as
-`com.uritechlab.mmoam` 0.1.0.
+The Flatpak isn't published yet, so it must be built from this repository. It's intended for immutable systems such as Bazzite, Silverblue, Kinoite, Aurora, and Bluefin.
 
-The app ID is **`com.uritechlab.mmoam`** and it uses the KDE runtime
-(`org.kde.Platform//6.11`), which already carries the Qt 6 stack the app
-needs. Building requires `flatpak-builder` and the runtime and SDK:
+You'll need `flatpak-builder`, the KDE runtime, and the SDK. On Arch:
 
 ```sh
-sudo pacman -S flatpak-builder                 # Arch; flatpak itself is required too
+sudo pacman -S flatpak-builder
 flatpak install --user flathub \
     org.kde.Platform//6.11 org.kde.Sdk//6.11
-
-flatpak-builder --install --user --force-clean \
-    build-flatpak packaging/flatpak/com.uritechlab.mmoam.json
-flatpak run com.uritechlab.mmoam
 ```
 
-The `--user` install needs a **user-level** `flathub` remote; if your
-`flathub` remote is system-level only, add one:
+If `flathub` is set up only for your whole system, add a user-level remote first:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/
 ```
 
-`cmake` and `ninja` come from the SDK, so the build happens inside the
-Flatpak sandbox and needs no host build tools.
+Build and run the app:
 
-The Flatpak gets filesystem access to your home directory, because the app
-detects Elder Scrolls Online through Steam's `libraryfolders.vdf` — Steam
-libraries are often on a different disk, which no fixed list of allowed paths
-could cover — and because the backup folder is a free-text field that defaults
-to your home directory. The app's own settings, catalog cache and TTC log
-stay inside the Flatpak's private `~/.var/app/com.uritechlab.mmoam` directory.
+```sh
+flatpak-builder --install --user --force-clean \
+    build-flatpak packaging/flatpak/com.uritechlab.mmoam.json
+flatpak run com.uritechlab.mmoam
+```
 
-Persistent TTC mode needs a systemd user unit on the host, because systemd
-does not read unit files from inside a Flatpak; see
-[`packaging/flatpak/README.md`](packaging/flatpak/README.md) for the exact
-unit and the full list of permissions and their reasons.
+The app needs access to your home folder to find ESO through Steam and to use your chosen backup folder. Its settings, cache, and log stay inside `~/.var/app/com.uritechlab.mmoam`. For persistent TTC mode and the full list of permissions, see [`packaging/flatpak/README.md`](packaging/flatpak/README.md).
 
 ### Windows (portable zip)
 
-There is **no installer** — the app ships as a portable zip that you unzip
-anywhere and run. Nothing is written to `Program Files` and nothing is
-installed on the machine.
+There's no installer for Windows. Unzip the archive wherever you like — for example, `C:\Tools\mmoam` — and run `mmoam.cmd`.
 
-To use a build someone handed you: unzip the archive (for example into
-`C:\Tools\mmoam`) and run **`mmoam.cmd`**.
+Everything the app saves stays inside that folder, while ESO add-ons are still placed in the game's `AddOns` folder in your Documents.
 
-```bat
-:: the layout after unzipping
-mmoam\
-  mmoam.cmd        <- run this
-  mmoam.exe
-  portable
-  Qt6*.dll, platforms\, qml\, styles\
-  data\            <- created on first run
-```
-
-Everything the app writes stays inside that folder: `data\config` holds the
-settings, `data\state` the log and the TTC state, and `data\cache` the
-add-on catalog. The add-ons themselves are still installed into Elder
-Scrolls Online's `AddOns` folder, which the app finds in your Documents
-folder.
-
-To build the zip yourself, on a Windows machine with Qt 6 and a compiler
-installed, the tested setup is an **MSYS2 UCRT64** shell (Qt 6.12.1, gcc
-16.2, CMake and Ninja):
+To build the zip yourself, you'll need Windows with Qt 6, a C++ compiler, CMake, and Ninja (the tested setup is MSYS2 UCRT64). Then run:
 
 ```sh
 cmake -G Ninja -B build -S . -DCMAKE_BUILD_TYPE=Release
@@ -397,22 +348,14 @@ cmake --build build
 powershell -ExecutionPolicy Bypass -File packaging/windows/package-windows.ps1
 ```
 
-The archive lands in `build\packages\mmoam-0.1.0-windows-x86_64.zip` (50.7 MB;
-1410 files, 135 MB unzipped). The script deploys the Qt runtime with
-`windeployqt` and bundles the MinGW runtime, so the zip needs neither Qt nor
-MSYS2 on the target machine. See
-[`packaging/windows/README.md`](packaging/windows/README.md) for the options
-and the details.
-
-**The zip has been built and tested on Windows**: on a clean `PATH` without
-MSYS2, every import resolves, `mmoam.exe --version` prints `mmoam 0.1.0`, the
-window starts, and `mmoam.cmd` creates `data\config`, `data\state` and
-`data\cache`.
+The finished zip is created in `build\packages\`. See [`packaging/windows/README.md`](packaging/windows/README.md) for details.
 
 ### Dependencies
 
-The package manager pulls the runtime dependencies in; you do not install them
-by hand.
+The installer brings in what the app needs to run, so you don't need to install runtime libraries by hand. If you're building from source, you'll need Qt 6, libarchive, CMake, a C++ compiler, and make.
+
+<details>
+<summary>Package names by system</summary>
 
 - **Arch / Omarchy** — `qt6-base`, `qt6-declarative`, `qt6-svg`,
   `qt6-wayland`, `libarchive` (from the PKGBUILD's `depends`).
@@ -420,10 +363,7 @@ by hand.
   libraries and `libarchive`: `libqt6core6t64` (or `libqt6core6`),
   `libqt6gui6`, `libqt6network6`, `libqt6qml6`, `libqt6quick6`,
   `libqt6quickcontrols2-6`, `libqt6dbus6`, `libqt6svg6`,
-  `libqt6waylandclient6` and `libarchive13t64` (or `libarchive13`). On a
-  Debian host the shared libraries are resolved by `dpkg-shlibdeps`, which
-  fills in their exact versions; the hand-written list above is the
-  fallback for build hosts without `dpkg-deb`.
+  `libqt6waylandclient6` and `libarchive13t64` (or `libarchive13`).
 - **Fedora / openSUSE** — the `.rpm` declares `Requires` on `qt6-qtbase`,
   `qt6-qtdeclarative`, `qt6-qtsvg`, `qt6-qtwayland` and `libarchive`.
 - **Flatpak** — nothing to install on the host beyond the runtime and SDK;
@@ -433,14 +373,15 @@ by hand.
   Qt 6 runtime, the platform plugin and the QML modules with it. Building
   the zip needs Qt 6 and a compiler on the build machine.
 
+</details>
+
 These distro package names are best-effort per distribution and may need
 adjusting for your release.
 
 ### Not available yet
 
-AppImage and Nix packages are planned but do not exist yet — there is nothing
-to install from those channels at the moment. See
-[Roadmap](#roadmap) for the intended order.
+AppImage and Nix packages are planned but don't exist yet. See the
+[Roadmap](#roadmap) for what's coming next.
 
 ## Development
 
