@@ -2,8 +2,9 @@
 
 **Not published.** This directory holds a Flatpak manifest that builds the app
 from this checkout; it has been built and installed locally as
-`com.uritechlab.mmoam` 0.1.0. There is no Flathub listing, no remote, and no
-binary release yet — see the [Flatpak section in the top-level README](../../README.md#flatpak)
+`com.uritechlab.mmoam` 0.1.0, and it has been built and smoke-tested on the
+**Debian 13** (trixie) and **Fedora 45** VMs. There is no Flathub listing, no
+remote, and no binary release yet — see the [Flatpak section in the top-level README](../../README.md#flatpak)
 for the user-facing wording.
 
 | | |
@@ -114,6 +115,26 @@ The `--user` install needs a **user-level** `flathub` remote. If your
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/
 ```
 
+On **Flatpak 1.16** (Debian 13) that URL fails with a missing Flathub GPG
+key. Add the remote with the `flathub.flatpakrepo` descriptor instead, which
+embeds the key:
+
+```sh
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+```
+
+Newer Flatpak versions (Fedora 45 ships 1.18.6) usually already have the key
+present, so the plain `repo/` URL works there.
+
+**Low-memory machines:** the default parallel build can be OOM-killed while
+compiling (`cc1plus` dies). On a 2 GB VM build single-threaded:
+
+```sh
+flatpak-builder --jobs=1 --install --user build-flatpak packaging/flatpak/com.uritechlab.mmoam.json
+```
+
+A 4 GB swapfile helps as well.
+
 `flatpak-builder` runs the build inside the SDK sandbox, so `cmake` and
 `ninja` come from `org.kde.Sdk` — no host build tools are needed.
 
@@ -122,6 +143,16 @@ This manifest has been built and installed here as `com.uritechlab.mmoam`
 --version` prints `mmoam 0.1.0`. The build needed no manifest changes: the
 runtime provides all four QML imports the app uses, and `ldd` on
 `/app/bin/mmoam` reports no missing libraries.
+
+It was also built and smoke-tested on two other VMs:
+
+| VM | flatpak | flatpak-builder |
+| --- | --- | --- |
+| Debian 13.8 (trixie) | 1.16.6 | 1.4.4 |
+| Fedora 45 KDE | 1.18.6 | 1.4.12 |
+
+Both used `org.kde.Platform//6.11` + `org.kde.Sdk//6.11`, and both passed the
+checks in [Validation](#validation).
 
 To build without installing:
 
@@ -274,3 +305,17 @@ The expected `/app` layout after a build:
 /app/share/metainfo/com.uritechlab.mmoam.metainfo.xml
 /app/share/licenses/com.uritechlab.mmoam/LICENSE
 ```
+
+### What was checked on Debian 13 and Fedora 45
+
+The same four checks passed on both VMs:
+
+- **Version** — `flatpak run com.uritechlab.mmoam --version` prints
+  `mmoam 0.1.0`.
+- **Headless start** — started with `QT_QPA_PLATFORM=offscreen`, the app
+  stayed running for 15 s without crashing.
+- **Exported layout** — the exported desktop file carries `Exec=mmoam`,
+  `Categories=Game;Utility;` and `Icon=com.uritechlab.mmoam`; the TTC unit
+  is correctly absent from the image (`/app/lib/systemd` does not exist).
+- **AppStream** — the metainfo passes
+  `appstreamcli validate --no-net`.

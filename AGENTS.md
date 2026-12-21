@@ -49,15 +49,27 @@ the checked-out code at HEAD.
   `mmoam-0.1.0-1-x86_64.pkg.tar.zst`, and this VM has the package installed:
   `pacman -Q mmoam` → `mmoam 0.1.0-1`.
 - The Flatpak manifest in `packaging/flatpak/` is written, JSON-valid and
-  **built**: `flatpak-builder` 1.4.12 is installed on this VM, and
-  `org.kde.Platform//6.11` / `org.kde.Sdk//6.11` are installed for the user.
-  The manifest builds and installs as `com.uritechlab.mmoam` 0.1.0;
-  `flatpak run com.uritechlab.mmoam --version` prints `mmoam 0.1.0`.
+  **built and smoke-tested on Debian 13 and Fedora 45 VMs**: Debian 13.8
+  (trixie) with flatpak 1.16.6 / flatpak-builder 1.4.4, and Fedora 45 KDE
+  with flatpak 1.18.6 / flatpak-builder 1.4.12 — both on
+  `org.kde.Platform//6.11` + `org.kde.Sdk//6.11`. On both, the manifest
+  builds and installs as `com.uritechlab.mmoam` 0.1.0;
+  `flatpak run com.uritechlab.mmoam --version` prints `mmoam 0.1.0`, a
+  headless `QT_QPA_PLATFORM=offscreen` start stays up for 15 s without
+  crashing, the exported desktop file has `Exec=mmoam`,
+  `Categories=Game;Utility;` and `Icon=com.uritechlab.mmoam`, the metainfo
+  passes `appstreamcli validate --no-net`, and the TTC unit is absent from
+  the image (`/app/lib/systemd` does not exist).
   A **user-level** `flathub` remote was added for this (the pre-existing one
   was system-level only, so `--user` installs failed with
   `No remote refs found for 'flathub'`); its flathub signing key was
   imported with `flatpak remote-modify --user --gpg-import=...`, so the
-  remote stays GPG-verified.
+  remote stays GPG-verified. On Flatpak 1.16 (Debian 13) the plain
+  `https://dl.flathub.org/repo/` URL fails with a missing Flathub GPG key —
+  use the descriptor that embeds the key instead,
+  `https://dl.flathub.org/repo/flathub.flatpakrepo`. On a 2 GB VM the
+  default parallel build is OOM-killed (`cc1plus`); build it with
+  `flatpak-builder --jobs=1 ...` (a 4 GB swapfile helps too).
 - The repo was developed on this VM (`uri@192.168.1.41`) and cloned to the
   desktop host **Uri-Desktop (192.168.1.194)**. The desktop has the real ESO
   install; the VM does not, so tests here use fake homes and zip fixtures.
@@ -144,12 +156,20 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\package-windows.ps1  
   packages install as `mmoam.desktop`) is left untouched. The manifest's
   `cleanup` removes `/lib/systemd`, because the CMake `install()` rules put
   the TTC unit in `/app/lib/systemd/user`, where the host's systemd never
-  looks. The Flatpak is **built and installed here**: `flatpak-builder` 1.4.12
-  is installed, and the build produced `com.uritechlab.mmoam` 0.1.0 with no
-  missing libraries or QML modules (the QML modules live in the runtime's
-  `/usr/lib/qml`, not under `/app`). Validate the manifest with
+  looks. The Flatpak is **built and installed here**, and it is **verified on
+  the Debian 13 and Fedora 45 VMs**: the build produced
+  `com.uritechlab.mmoam` 0.1.0 with no missing libraries or QML modules
+  (the QML modules live in the runtime's `/usr/lib/qml`, not under `/app`).
+  Validate the manifest with
   `python3 -m json.tool` / `jq -e .` and the metainfo with
   `appstreamcli validate --no-net packaging/flatpak/com.uritechlab.mmoam.metainfo.xml`.
+  On a low-memory machine the default parallel build is OOM-killed
+  (`cc1plus`); use `flatpak-builder --jobs=1 --install --user build-flatpak
+  packaging/flatpak/com.uritechlab.mmoam.json` (a 4 GB swapfile helps too).
+  On Flatpak 1.16 (Debian 13) `flatpak remote-add --user flathub
+  https://dl.flathub.org/repo/` fails with a missing Flathub GPG key; add the
+  remote with the key-embedding descriptor
+  `https://dl.flathub.org/repo/flathub.flatpakrepo` instead.
 - **Windows portable packaging** (`packaging/windows/`): a PowerShell script
   (`package-windows.ps1`) rather than a CMake target, because a portable zip
   is not an installer — there is no fixed file list to declare, and the list
@@ -534,11 +554,13 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   `/usr/lib/systemd/user/mmoam-ttc.service`, where `systemctl --user cat
   mmoam-ttc.service` finds it and `systemctl --user enable --now` starts it.
   The Fedora install is what exposed the `lib64` install-path bug above.
-  **The Flatpak is built** —
+  **The Flatpak is built and verified on the Debian 13 and Fedora 45 VMs** —
   `packaging/flatpak/com.uritechlab.mmoam.json`, app ID
   `com.uritechlab.mmoam` on `org.kde.Platform//6.11` (a real branch on the
-  configured `flathub` remote); it builds and installs here as
-  `com.uritechlab.mmoam` 0.1.0, but it is **not published** (not submitted to
+  configured `flathub` remote); it builds, installs and smoke-tests as
+  `com.uritechlab.mmoam` 0.1.0 on both (Debian 13.8 with flatpak 1.16.6 /
+  flatpak-builder 1.4.4, Fedora 45 KDE with flatpak 1.18.6 /
+  flatpak-builder 1.4.12) — but it is **not published** (not submitted to
   Flathub, no remote to install from). Still open, in the same priority order:
   publish the Flatpak,
   optionally AppImage as a universal fallback, and Nix. On immutable systems,
