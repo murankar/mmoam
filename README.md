@@ -51,7 +51,7 @@ v1 is ESO-only. A World of Warcraft profile is planned as the second game; see
 - The Help view, and customizable keybindings.
 - Dependency-aware removal, and optional PTS server support.
 - The native TTC price-table updater — work in progress; its section is greyed
-  out as **Coming soon** in the current UI (see [TTC](#ttc)).
+  out as **Coming soon** in the current UI (see [Lookup](#lookup)).
 - Packaging for Arch (`.pkg.tar.zst`), Debian/Ubuntu (`.deb`) and
   Fedora/openSUSE (`.rpm`), plus a Flatpak manifest that builds from this
   checkout, plus the documentation.
@@ -161,17 +161,17 @@ lists every action; **Rebind** captures a new combination (Escape cancels),
 conflicts are refused with an explanation, and **Reset**/**Reset all** restore
 defaults. Changes are saved to `settings.json` at once and take effect without
 a restart. The About view shows the attribution, version and a site link; `A`
-opens the About dialog. `?` opens the shortcut overlay. `7` opens the TTC view
-directly (also rebindable as *Go to TTC*). `--version` prints `mmoam 0.1.0` and
+opens the About dialog. `?` opens the shortcut overlay. `7` opens the Lookup view
+directly (also rebindable as *Go to Lookup*). `--version` prints `mmoam 0.1.0` and
 `--help` prints usage; neither needs a display.
 
 ![About view](docs/screenshots/about.png)
 
-### TTC
+### Lookup
 
-**Status: work in progress (not ready).** In the production UI the TTC section
-is greyed out as **Coming soon** with its controls disabled, while the TTC
-backend remains in the project. The only native part is the price-table
+**Status: work in progress (not ready).** In the production UI the Lookup
+section is greyed out as **Coming soon** with its controls disabled, while the
+TTC backend remains in the project. The only native part is the price-table
 download; it still needs verification because the TTC endpoint rate-limited us
 (HTTP 429) and must be re-checked after 2026-12-20 (~24 h from 2026-12-19
 19:18 UTC). The native updater is not verified end to end. The addon itself
@@ -186,7 +186,7 @@ uploader. Deferred options: keep the official TTC client under Wine, open TTC's
 WebClient page in the browser for a manual upload, or embed a web view (Qt
 WebEngine).
 
-The sidebar's **TTC** section (index 6, shortcut `7`) keeps Tamriel Trade
+The sidebar's **Lookup** section (index 6, shortcut `7`) keeps Tamriel Trade
 Centre price tables fresh. Controls sit at the top: **Mode** (Off / While MMO
 Addon Manager is open / Persistent), update interval in seconds (default 21600
 = 6 hours; clamped to 900–86400, i.e. 15 minutes–24 hours), auto-off hours
@@ -360,6 +360,50 @@ does not read unit files from inside a Flatpak; see
 [`packaging/flatpak/README.md`](packaging/flatpak/README.md) for the exact
 unit and the full list of permissions and their reasons.
 
+### Windows (portable zip)
+
+There is **no installer** — the app ships as a portable zip that you unzip
+anywhere and run. Nothing is written to `Program Files` and nothing is
+installed on the machine.
+
+To use a build someone handed you: unzip the archive (for example into
+`C:\Tools\mmoam`) and run **`mmoam.cmd`**.
+
+```bat
+:: the layout after unzipping
+mmoam\
+  mmoam.cmd        <- run this
+  mmoam.exe
+  portable
+  Qt6*.dll, platforms\, qml\, styles\
+  data\            <- created on first run
+```
+
+Everything the app writes stays inside that folder: `data\config` holds the
+settings, `data\state` the log and the TTC state, and `data\cache` the
+add-on catalog. The add-ons themselves are still installed into Elder
+Scrolls Online's `AddOns` folder, which the app finds in your Documents
+folder.
+
+To build the zip yourself, on a Windows machine with Qt 6 and a compiler
+installed, run from a Developer Command Prompt:
+
+```bat
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=C:/Qt/6.8.0/msvc2022_64
+cmake --build build --config Release
+powershell -ExecutionPolicy Bypass -File packaging\windows\package-windows.ps1
+```
+
+The archive lands in `build\packages\mmoam-0.1.0-windows-x86_64.zip`. The
+script deploys the Qt runtime with `windeployqt`, so the zip does not need
+Qt on the target machine. See
+[`packaging/windows/README.md`](packaging/windows/README.md) for the options
+and for what has and has not been verified on a real Windows machine.
+
+**This path has never been run on Windows** — the script and the launcher
+have been checked against the sources, but the zip has not been built or
+unzipped on a real Windows machine yet.
+
 ### Dependencies
 
 The package manager pulls the runtime dependencies in; you do not install them
@@ -377,6 +421,9 @@ by hand.
 - **Flatpak** — nothing to install on the host beyond the runtime and SDK;
   the app and its Qt 6 and libarchive dependencies come from
   `org.kde.Platform//6.11`.
+- **Windows (portable zip)** — nothing to install: the archive carries the
+  Qt 6 runtime, the platform plugin and the QML modules with it. Building
+  the zip needs Qt 6 and a compiler on the build machine.
 
 These distro package names are best-effort per distribution and may need
 adjusting for your release.
@@ -429,6 +476,12 @@ the executable's own directory when a file named `portable` sits next to the
 executable (portable mode). On Windows the default is
 `%LOCALAPPDATA%\mmoam`.
 
+The cache directory above is `MMOAM_CACHE_DIR` when that variable is set, and
+`QStandardPaths::CacheLocation` otherwise — `~/.cache/mmoam` on Linux and
+macOS, `%LOCALAPPDATA%\mmoam\cache` on Windows. `XDG_CACHE_HOME` moves it on
+Linux and macOS only; Qt never reads that variable on Windows, which is why
+the Windows portable build sets `MMOAM_CACHE_DIR` instead.
+
 A refresh failure keeps the cached catalog and shows the error in the window.
 A snapshot made immediately before a restore is labelled `pre-restore`, so a
 restore can always be undone. Delete removes only the chosen dated directory
@@ -452,7 +505,7 @@ content pane to the sidebar.
 | `D` | Show/hide add-on details (changeable) | Global |
 | `Up` / `Down` / `Enter` (row selection) | Move the list selection / open details | Browse, Installed |
 | `Escape` | Back to sidebar (also cancels dialogs) | Global |
-| `1`–`7` | Browse / Installed / Backups / Settings / About / Help / TTC (silent) | Global |
+| `1`–`7` | Browse / Installed / Backups / Settings / About / Help / Lookup (silent) | Global |
 | `Space` (Browse) | Toggle selection | Browse |
 | `Return` (Browse) | Install selected add-ons | Browse |
 | `Ctrl+R` (Browse) | Refresh the catalog | Browse |
@@ -527,9 +580,16 @@ backed up before the saved folders are copied back.
   systemd unit the Unix build uses. The installer also follows the Windows
   file-name rules (reserved device names, forbidden characters) and keeps
   extracted files writable, because Windows maps a missing write bit to the
-  read-only attribute. **Not verified without a Windows machine**: the
-  Scheduled Task command lines and the logon trigger. **Still to do**:
-  packaging (MSI or portable zip) and CI.
+  read-only attribute. **A portable zip is now scripted**:
+  `packaging/windows/package-windows.ps1` stages the app, runs `windeployqt`
+  and zips the result into `mmoam-<version>-windows-x86_64.zip`; the
+  `mmoam.cmd` launcher keeps the settings, the state and the catalog cache
+  next to the executable, so the folder can be moved anywhere.
+  **Not verified without a Windows machine**: the Scheduled Task command
+  lines and the logon trigger, and the portable build itself — the script
+  and the launcher have been checked against the sources, but `windeployqt`
+  has never run and the zip has never been built or unzipped on Windows.
+  **Still to do**: Windows CI.
 
 ## Attribution and license
 

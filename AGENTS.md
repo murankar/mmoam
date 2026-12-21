@@ -24,10 +24,21 @@ the checked-out code at HEAD.
 
 ## 2. Current status (verified at HEAD)
 
-- Branch `master`, HEAD `b59138e` ("Detect ESO paths on Windows through the
-  Documents folder"); the working tree carries the Windows-specific behavior
-  (phase 3: Scheduled Task instead of systemd, Windows install path rules)
-  and the parked `.github/workflows/test.yml`.
+- Branch `master`, HEAD `25d81fd` ("Add Windows behavior for the TTC task,
+  installer and backups"); the working tree carries the Windows-specific
+  behavior (phase 3: Scheduled Task instead of systemd, Windows install path
+  rules) and the parked `.github/workflows/test.yml`.
+- **Phase 4 (the Windows portable zip) is scripted but has never been built
+  on Windows.** `packaging/windows/package-windows.ps1` stages the app, runs
+  `windeployqt` and zips the result; `packaging/windows/mmoam.cmd` is the
+  launcher. The script parses cleanly under PowerShell 7.4.6 and its logic
+  was exercised on Linux against a stubbed `windeployqt`, but the real
+  tool has never run and the zip has never been unzipped on Windows.
+  There is no MSI and no installer — by user decision the zip is handed to a
+  Windows tester as-is. This phase also added the `MMOAM_CACHE_DIR` env
+  override (`logging::cacheDir()`), because Qt resolves
+  `QStandardPaths::CacheLocation` from the LocalAppData known folder on
+  Windows and never reads `XDG_CACHE_HOME` there.
 - `bin/test` is green offscreen. `makepkg -f` builds
   `mmoam-0.1.0-1-x86_64.pkg.tar.zst`, and this VM has the package installed:
   `pacman -Q mmoam` → `mmoam 0.1.0-1`.
@@ -69,6 +80,7 @@ cpack -G DEB                    # Debian/Ubuntu package (from the build dir)
 cpack -G RPM                    # Fedora/openSUSE package (needs rpmbuild)
 flatpak-builder --install --user --force-clean build-flatpak packaging/flatpak/com.uritechlab.mmoam.json  # Flatpak
 flatpak run com.uritechlab.mmoam   # run the Flatpak build
+powershell -ExecutionPolicy Bypass -File packaging\windows\package-windows.ps1  # Windows portable zip (on Windows)
 ```
 
 - `qmllint` emits three harmless `Member "layoutDirection" not found on type
@@ -106,6 +118,26 @@ flatpak run com.uritechlab.mmoam   # run the Flatpak build
   `/usr/lib/qml`, not under `/app`). Validate the manifest with
   `python3 -m json.tool` / `jq -e .` and the metainfo with
   `appstreamcli validate --no-net packaging/flatpak/com.uritechlab.mmoam.metainfo.xml`.
+- **Windows portable packaging** (`packaging/windows/`): a PowerShell script
+  (`package-windows.ps1`) rather than a CMake target, because a portable zip
+  is not an installer — there is no fixed file list to declare, and the list
+  depends on what `windeployqt` finds in the binary. The script finds the
+  Qt install from the build tree's `CMakeCache.txt` (`Qt6_DIR`, three levels
+  up), then `CMAKE_PREFIX_PATH`, then the `PATH`, with `-QtDir` overriding
+  all three; it stages the app in `build\windows-portable\mmoam\`, runs
+  `windeployqt --dir <stage> --qmldir src` (so the QtQuick, Controls,
+  Material and Layouts modules are deployed with the DLLs, the `qwindows`
+  plugin and the VC++ runtime), checks that `platforms\qwindows.dll` landed,
+  copies `LICENSE`, `share/mmoam.svg` and `mmoam.cmd`, writes the
+  `portable` marker, and zips it into
+  `build\packages\mmoam-<version>-windows-x86_64.zip`. The launcher
+  `mmoam.cmd` sets `MMOAM_CONFIG_DIR`, `MMOAM_STATE_DIR` and
+  `MMOAM_CACHE_DIR` to `%~dp0data\{config,state,cache}`, creates the `data`
+  tree and the `portable` marker, and runs `mmoam.exe` from its own
+  directory. `.gitattributes` in that directory pins `mmoam.cmd` to CRLF,
+  because `cmd.exe` needs it. **Never run on Windows**: the script parses
+  cleanly under PowerShell 7.4.6 and its logic was exercised on Linux with
+  a stubbed `windeployqt`, but the real tool has never run.
 - Look harness — never launch the GUI window from an agent shell:
 
   ```sh
@@ -116,6 +148,10 @@ flatpak run com.uritechlab.mmoam   # run the Flatpak build
   `keybindings.cpp`, `addonindex.cpp`):
   - `MMOAM_CONFIG_DIR` — overrides `~/.config/mmoam` for settings and key bindings.
   - `XDG_CACHE_HOME` — relocates `~/.cache/mmoam` (via `QStandardPaths::CacheLocation`).
+  - `MMOAM_CACHE_DIR` — relocates the catalog cache directory; wins over
+    `XDG_CACHE_HOME` and over `QStandardPaths::CacheLocation`. This is the
+    only cache knob that works on Windows (Qt never reads `XDG_CACHE_HOME`
+    there) and the one the Windows portable build uses.
   - `MMOAM_API_BASE` — replaces the mmoui API base URL for offline fixtures.
   - `MMOAM_DEBUG` — `1` adds debug-level lines to `mmoam.log`.
   - `MMOAM_LOOK_DETAILS_IMAGE` — local image path for the details-pane preview (no network).
@@ -177,6 +213,10 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   explaining the finish-args and the build. The app-ID-named desktop file
   and icon are produced by flatpak-builder's `rename-*` properties, not by
   extra files in the tree. Not published to any remote.
+  `packaging/windows/` — the Windows **portable zip** path: a PowerShell
+  script (`package-windows.ps1`) that stages the app, runs `windeployqt`
+  and zips the result, the `mmoam.cmd` launcher that keeps the app's data
+  next to the executable, and a README. No installer and no MSI.
   `bin/build`, `bin/test`, `bin/package` — dev scripts. `CMakeLists.txt`,
   `LICENSE`, `README.md`, `.github/workflows/test.yml` (Arch container,
   unprivileged user, `dbus-run-session`).
@@ -239,7 +279,8 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   choice** clears them. Disabling while on PTS falls back to `live`;
   `pts/AddOns` and `pts/SavedVariables` are managed like `live`/`liveeu`, and
   backup/restore follow the configured AddOns folder.
-- **TTC updater** (`ttcmanager`, sidebar section 6, shortcut `7`) — **work in
+- **Lookup** (the TTC updater: `ttcmanager`, sidebar section 6, shortcut `7`) —
+  **work in
   progress / not ready, needs work**: in the production UI the section is
   greyed out as "Coming soon" with its controls disabled (only a running
   background service's Stop button stays usable), while the backend remains in
@@ -276,7 +317,7 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
 | Location | Contents |
 | --- | --- |
 | `~/.config/mmoam/settings.json` | `addonDir`, `backupDir`, `serverDir` (`live`/`liveeu`/`pts`), `setupComplete`, `keyBindings`, `ptsEnabled`, `ptsCopyDefault` (`copy`/`skip`/`""`), `ptsSwitchDefault` (`switch`/`stay`/`""`), `ttcMode` (`off`/`whileOpen`/`persistent`), `ttcIntervalSeconds` (default 21600 = 6 h, clamped 900–86400), `ttcAutoOffHours` (default 6, 0 = never), `ttcRegion` (`na`/`eu`/`both`); written atomically (QSaveFile). The PTS defaults are persisted on their own as soon as a dialog's permanent choice is made; TTC keys persist immediately on change. `MMOAM_CONFIG_DIR` overrides the directory. |
-| `~/.cache/mmoam/` | Default `QStandardPaths::CacheLocation`: `index.json`, `categories.json`, `details/<UID>.json`, `downloads/<UID>.zip`; catalog considered stale after 24 h (`kMaxAgeMs` in `addonindex.h`), and a failed refresh keeps the cached catalog. No dedicated `images/` dir: image URLs come from the cached details JSON and are loaded by QML with an app-icon fallback. `XDG_CACHE_HOME` relocates this tree. |
+| `~/.cache/mmoam/` | Default `QStandardPaths::CacheLocation`: `index.json`, `categories.json`, `details/<UID>.json`, `downloads/<UID>.zip`; catalog considered stale after 24 h (`kMaxAgeMs` in `addonindex.h`), and a failed refresh keeps the cached catalog. No dedicated `images/` dir: image URLs come from the cached details JSON and are loaded by QML with an app-icon fallback. `MMOAM_CACHE_DIR` relocates this tree (it wins over `XDG_CACHE_HOME`, which only works on Linux and macOS). |
 | `~/.local/state/mmoam/` | `mmoam.log` (application log, one line per event, rotating at 1 MB and keeping `mmoam.log.1` / `mmoam.log.2`), `ttc.log` (TTC updater log), `installer.log` (per-run install results) and `ttc-heartbeat` (touched when mmoam opens; persistent-mode auto-off stops the service after `ttcAutoOffHours` without activity). `MMOAM_STATE_DIR` overrides the directory; see §7 for the full resolution order. |
 | `<backupDir>/savedvars/<epoch-ms>/` | Whole `SavedVariables/`, `AddOnSettings.txt`, `manifest.json` (UTC time, server, owning add-ons, unmapped files). |
 | `<backupDir>/addons/<epoch-ms>/` | Backed-up folders plus `manifest.json` (UID, folders, kind, UTC time). |
@@ -319,6 +360,13 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
   the platform default (`~/.local/state/mmoam` on Linux/macOS,
   `%LOCALAPPDATA%/mmoam` on Windows). `logging::stateDir()` is the single
   source of truth — do not re-derive it.
+  The **cache directory** (the catalog index, the categories, the details and
+  the downloaded zips) resolves as `$MMOAM_CACHE_DIR` →
+  `QStandardPaths::CacheLocation`. `logging::cacheDir()` is the single
+  source of truth for it too — `AddonIndex` and `Installer` both call it, so
+  never read `QStandardPaths::CacheLocation` directly again. The env
+  override exists because Qt resolves `CacheLocation` from the LocalAppData
+  known folder on Windows and never reads `XDG_CACHE_HOME` there.
 - Follow `~/.agents/skills/omarchy-make-app/SKILL.md`: C++ for logic and QML
   for layout; Qt properties with `NOTIFY`; async work holding a
   `QEventLoopLocker` so the window cannot quit mid-job; `QSaveFile` for atomic
@@ -498,14 +546,27 @@ CMake edit; `src/resources.qrc` embeds the QML, i18n catalogs and icon.
     not do: `Backend::esoRunningCheckAvailable()` (new QML property) tells
     `BackupsView.qml` which of the two it is, and the hint says the app
     cannot check on this platform.
+  **Phase 4 (portable zip packaging) is scripted, not built**:
+  `packaging/windows/package-windows.ps1` stages the app, runs `windeployqt`
+  and zips the result into `mmoam-<version>-windows-x86_64.zip`;
+  `packaging/windows/mmoam.cmd` is the launcher that keeps the app's data
+  next to the executable. **By user decision there is no MSI and no
+  installer** — the zip is handed to a Windows tester as-is. This phase also
+  added the `MMOAM_CACHE_DIR` env override (`logging::cacheDir()`), because
+  Qt resolves `QStandardPaths::CacheLocation` from the LocalAppData known
+  folder on Windows and never reads `XDG_CACHE_HOME` there; without it the
+  "portable" app would still write its catalog into the user's profile.
   **Not verified without a Windows machine**: that
   `QStandardPaths::DocumentsLocation` really follows the OneDrive
   redirection on a real Windows install, and that the game actually writes
   there; that `schtasks.exe` accepts the exact command lines (the quoting
   was checked against the C runtime's argument rules, not against a real
-  `schtasks.exe`); and that the Scheduled Task really starts at logon and
-  shows "Running" while it works. **Still to do**: MSI/portable-zip
-  packaging and Windows CI.
+  `schtasks.exe`); that the Scheduled Task really starts at logon and
+  shows "Running" while it works; and that `windeployqt` deploys what the
+  zip needs — the script's arguments were checked against the Qt 6
+  documentation and the script's logic was exercised on Linux with a stubbed
+  `windeployqt`, but the real tool has never run and the zip has never been
+  built or unzipped on Windows. **Still to do**: Windows CI.
 - **KDE/GNOME portability**: no KDE base dependency; outside Omarchy the app
   uses a dark fallback palette with the `#FFD60A` accent and does not read KDE
   or GNOME color schemes.

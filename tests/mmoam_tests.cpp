@@ -6653,7 +6653,7 @@ end
             auto *notice = item(window->contentItem(), "ttcComingSoonNotice");
             QVERIFY(notice);
             QVERIFY(notice->isVisible());
-            QCOMPARE(notice->property("text").toString(), QString("TTC is coming soon."));
+            QCOMPARE(notice->property("text").toString(), QString("Lookup is coming soon."));
             auto *update = item(window->contentItem(), "ttcUpdateButton");
             QVERIFY(update);
             QVERIFY(!update->property("enabled").toBool());
@@ -9343,6 +9343,50 @@ end
         // the marker: the env override still wins over everything.
         qputenv("MMOAM_STATE_DIR", dir.path().toUtf8());
         QCOMPARE(logging::stateDir(), QDir::cleanPath(dir.path()));
+    }
+
+    void loggingCacheDirPrefersEnvOverride() {
+        QTemporaryDir dir;
+        struct EnvGuard {
+            QByteArray old = qgetenv("MMOAM_CACHE_DIR");
+            ~EnvGuard() {
+                if (old.isEmpty())
+                    qunsetenv("MMOAM_CACHE_DIR");
+                else
+                    qputenv("MMOAM_CACHE_DIR", old);
+            }
+        } guard;
+
+        // Without the override the platform default wins.
+        qunsetenv("MMOAM_CACHE_DIR");
+        const QString fallback = logging::cacheDir();
+        QVERIFY(!fallback.isEmpty());
+
+        // The override wins, so the Windows portable build can keep its cache
+        // next to the executable instead of in the user's profile.
+        qputenv("MMOAM_CACHE_DIR", dir.path().toUtf8());
+        QCOMPARE(logging::cacheDir(), QDir::cleanPath(dir.path()));
+    }
+
+    void addonIndexUsesTheCacheDirOverride() {
+        QTemporaryDir dir;
+        struct EnvGuard {
+            QByteArray old = qgetenv("MMOAM_CACHE_DIR");
+            ~EnvGuard() {
+                if (old.isEmpty())
+                    qunsetenv("MMOAM_CACHE_DIR");
+                else
+                    qputenv("MMOAM_CACHE_DIR", old);
+            }
+        } guard;
+
+        qputenv("MMOAM_CACHE_DIR", dir.path().toUtf8());
+
+        // The catalog, the categories and the details all live under the
+        // overridden directory, so a portable copy keeps them together.
+        AddonIndex index;
+        QCOMPARE(index.cacheDir(), QDir::cleanPath(dir.path()));
+        QCOMPARE(index.downloadsDir(), QDir::cleanPath(dir.path()) + "/downloads");
     }
 
     void loggingRotatesAtOneMegabyte() {

@@ -33,7 +33,7 @@ ApplicationWindow {
         { name: qsTr("Help"), index: 3 },
         { name: qsTr("Settings"), index: 4 },
         { name: qsTr("About"), index: 5 },
-        { name: qsTr("TTC"), index: 6 }
+        { name: qsTr("Lookup"), index: 6 }
     ]
     // Font family choices: Default first, then the installed families sorted.
     readonly property var fontFamilyModel: {

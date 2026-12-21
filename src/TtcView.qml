@@ -70,7 +70,7 @@ Item {
 
         Label {
             Layout.fillWidth: true
-            text: qsTr("TTC")
+            text: qsTr("Lookup")
             font.pixelSize: 26
             font.bold: true
             elide: Text.ElideRight
@@ -617,7 +617,7 @@ Item {
         }
     }
 
-    // Production UI: the TTC view is greyed out as "Coming soon", but the
+    // Production UI: the Lookup view is greyed out as "Coming soon", but the
     // backend stays. A running background service can always be stopped.
     Rectangle {
         id: comingSoonCard
@@ -638,7 +638,7 @@ Item {
             Label {
                 objectName: "ttcComingSoonNotice"
                 Layout.fillWidth: true
-                text: qsTr("TTC is coming soon.")
+                text: qsTr("Lookup is coming soon.")
                 font.pixelSize: 20
                 font.bold: true
                 horizontalAlignment: Text.AlignHCenter
