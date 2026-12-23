@@ -39,7 +39,7 @@
                     "type": "git",
                     "url": "https://github.com/murankar/mmoam.git",
                     "tag": "v0.1.1",
-                    "commit": "e5d83768f5b5c48ddd0a173fafa52ded9ffe784a"
+                    "commit": "3a5e500fdc43b4bfb15c4a67f7504b948c171e1b"
                 }
             ],
             "post-install": [
