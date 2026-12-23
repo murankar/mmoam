@@ -2,7 +2,7 @@
 
 **Not published.** This directory holds a Flatpak manifest that builds the app
 from this checkout; it has been built and installed locally as
-`com.uritechlab.mmoam` 0.1.0, and it has been built and smoke-tested on the
+`com.uritechlab.mmoam` 0.1.1, and it has been built and smoke-tested on the
 **Debian 13** (trixie) and **Fedora 45** VMs. There is no Flathub listing, no
 remote, and no binary release yet — see the [Flatpak section in the installation docs](../../docs/installation.md#flatpak)
 for the user-facing wording.
@@ -139,8 +139,8 @@ A 4 GB swapfile helps as well.
 `ninja` come from `org.kde.Sdk` — no host build tools are needed.
 
 This manifest has been built and installed here as `com.uritechlab.mmoam`
-0.1.0 on `org.kde.Platform//6.11`; `flatpak run com.uritechlab.mmoam
---version` prints `mmoam 0.1.0`. The build needed no manifest changes: the
+0.1.1 on `org.kde.Platform//6.11`; `flatpak run com.uritechlab.mmoam
+--version` prints `mmoam 0.1.1`. The build needed no manifest changes: the
 runtime provides all four QML imports the app uses, and `ldd` on
 `/app/bin/mmoam` reports no missing libraries.
 
@@ -166,15 +166,16 @@ it with `flatpak build-bundle` if you want a single file to hand around.
 ### Notes for a future Flathub submission
 
 A `type: dir` source is fine for building from a checkout, but the Flatpak
-documentation says to avoid it when submitting to a software store. Before
-submitting, replace the `dir` source with a `git` source pinned to a commit:
+documentation says to avoid it when submitting to a software store. The
+manifest therefore uses a `git` source pinned to a released tag and its
+commit:
 
 ```json
 {
   "type": "git",
-  "url": "https://github.com/<owner>/mmoam.git",
+  "url": "https://github.com/murankar/mmoam.git",
   "commit": "<sha>",
-  "tag": "v0.1.0"
+  "tag": "v0.1.1"
 }
 ```
 
