@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 — Flathub packaging fixes
+
+- The Flatpak manifest is pinned to a public git source, so a build no longer
+  depends on a local checkout.
+- Flatpak permissions trimmed to what the app actually needs.
+- The desktop launcher's `Exec` line is fixed (`Exec=mmoam`).
+- The AppStream homepage and the screenshot URLs are updated.
+
 ## 0.1.0 — first release
 
 0.1.0 includes the milestone set marked **Done (M2–M8)** in the

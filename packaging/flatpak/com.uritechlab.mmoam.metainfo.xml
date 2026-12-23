@@ -50,7 +50,7 @@
     <keyword>mmoui</keyword>
   </keywords>
 
-  <url type="homepage">https://uritechlab.com</url>
+  <url type="homepage">https://uritechlab.com/mmoam/</url>
   <url type="bugtracker">https://github.com/murankar/mmoam/issues</url>
   <url type="vcs-browser">https://github.com/murankar/mmoam</url>
 
@@ -68,6 +68,17 @@
   </requires>
 
   <releases>
+    <release version="0.1.1" date="2026-12-22">
+      <description>
+        <p>Flathub packaging fixes.</p>
+        <ul>
+          <li>The Flatpak manifest is pinned to a public git source, so the build no longer depends on a local checkout.</li>
+          <li>Permissions trimmed to what the app actually needs.</li>
+          <li>The desktop launcher <code>Exec</code> line is fixed.</li>
+          <li>The homepage and the screenshot URLs are updated.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-19">
       <description>
         <p>First release.</p>
@@ -89,31 +100,31 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/browse.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/v0.1.1/docs/screenshots/browse.png</image>
       <caption>Browse view with the mmoui add-on catalog</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/installed.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/v0.1.1/docs/screenshots/installed.png</image>
       <caption>Installed add-ons, with update detection</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/backups.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/v0.1.1/docs/screenshots/backups.png</image>
       <caption>Dated SavedVariables and add-on snapshots</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/lookup.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/v0.1.1/docs/screenshots/lookup.png</image>
       <caption>Add-on details, with price lookup data</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/settings.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/v0.1.1/docs/screenshots/settings.png</image>
       <caption>Detected locations and customizable key bindings</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/help.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/v0.1.1/docs/screenshots/help.png</image>
       <caption>The keyboard shortcut table</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/murankar/mmoam/master/docs/screenshots/about.png</image>
+      <image>https://raw.githubusercontent.com/murankar/mmoam/v0.1.1/docs/screenshots/about.png</image>
       <caption>The about dialog</caption>
     </screenshot>
   </screenshots>
