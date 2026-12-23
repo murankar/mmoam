@@ -12,10 +12,7 @@
         "--share=ipc",
         "--device=dri",
         "--share=network",
-        "--talk-name=org.freedesktop.portal.Desktop",
-        "--filesystem=home",
-        "--filesystem=xdg-documents",
-        "--filesystem=xdg-download"
+        "--filesystem=home"
     ],
     "cleanup": [
         "/include",
@@ -39,23 +36,10 @@
             ],
             "sources": [
                 {
-                    "type": "dir",
-                    "path": "../..",
-                    "skip": [
-                        ".git",
-                        ".makepkg",
-                        "build",
-                        "build-flatpak",
-                        "mmoam-0.1.0-1-x86_64.pkg.tar.zst",
-                        "backups.png",
-                        "screenshot.png"
-                    ]
-                },
-                {
-                    "type": "shell",
-                    "commands": [
-                        "sed -i 's/^Exec=mmoam %f$/Exec=mmoam/' share/mmoam.desktop"
-                    ]
+                    "type": "git",
+                    "url": "https://github.com/murankar/mmoam.git",
+                    "tag": "v0.1.0",
+                    "commit": "3f8f258f997db21a870b947a88f51cbc5a4cf65d"
                 }
             ],
             "post-install": [
