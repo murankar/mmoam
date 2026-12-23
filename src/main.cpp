@@ -44,7 +44,7 @@
 namespace {
 // One source of truth: QML reads Qt.application.version and --version prints
 // the same string.
-constexpr const char *kVersion = "0.1.0";
+constexpr const char *kVersion = "0.1.1";
 
 // The directory chooser for this platform: the XDG desktop portal where it
 // exists, Qt's own dialog everywhere else. One place decides, so the rest of

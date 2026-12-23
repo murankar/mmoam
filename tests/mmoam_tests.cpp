@@ -877,7 +877,7 @@ class MMOAddonManagerTests : public QObject {
 private slots:
     void initTestCase() {
         QQuickStyle::setStyle("Material");
-        QCoreApplication::setApplicationVersion("0.1.0");
+        QCoreApplication::setApplicationVersion("0.1.1");
     }
 
     void settingsRoundTrip() {
@@ -3601,7 +3601,7 @@ private slots:
                  QString("MMO Addon Manager — developed by UriX3 · https://uritechlab.com · © 2026 · Apache-2.0"));
         auto *aboutVersion = window->findChild<QObject *>("aboutVersion");
         QVERIFY(aboutVersion);
-        QCOMPARE(aboutVersion->property("text").toString(), QString("Version 0.1.0"));
+        QCOMPARE(aboutVersion->property("text").toString(), QString("Version 0.1.1"));
 
         // A search field owns the keyboard on Browse, so single-key
         // shortcuts are off until focus moves elsewhere.
@@ -9552,7 +9552,7 @@ end
         // The startup header identifies the environment.
         QVERIFY(text.contains(QStringLiteral("mmoam.app:")));
         QVERIFY(text.contains(QStringLiteral("Qt ")));
-        QVERIFY(text.contains(QStringLiteral("0.1.0")));
+        QVERIFY(text.contains(QStringLiteral("0.1.1")));
 
         // Every line has the same shape.
         const QStringList rows = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
